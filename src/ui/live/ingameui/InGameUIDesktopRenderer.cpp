@@ -411,7 +411,9 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
    if (cabinetInset)
       mainDrawList->AddRect(winPos, winPos + uiSize, ImGui::GetColorU32(IM_COL32(255, 255, 255, 50)), 0.f, 0, 1.f * dpi);
    {
-      const ImU32 dimCol = ImGui::GetColorU32(ImGuiCol_WindowBg, opaqueBg ? 1.f : 0.55f);
+      // The cabinet point of view wizard keeps the table clearly visible behind its
+      // translucent panel, so it uses a much lighter dimming than the other pages.
+      const ImU32 dimCol = ImGui::GetColorU32(ImGuiCol_WindowBg, opaqueBg ? 1.f : povWizardPage ? 0.16f : 0.55f);
       // Width-capped wide frame: dim the frame outside the centered chrome
       // column (drawn on the background list, the window only spans the column)
       if (uiPos.x > 0.f)

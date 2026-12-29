@@ -12,13 +12,14 @@ namespace VPX::InGameUI
 
 // Cabinet-first, button-driven point of view setup.
 //
-// The page intentionally exposes a short, task-oriented flow instead of the raw
-// camera parameters: fit the table to the screen, fine-tune position / zoom /
-// rotation, then save for this table. It is designed for cabinets where the
-// player only has the two flipper buttons and a Start/Select button:
+// The page exposes a short, task-oriented flow using the standard Point of View
+// terminology (Auto-fit, Horizontal/Vertical Offset, Table X/Y/Z Scale,
+// Viewport Rotation) and then saves for this table. It is designed for cabinets
+// where the player only has the two flipper buttons and a Start/Select button:
 //   - flippers: adjust the current step (or cycle options)
 //   - Select: next step / confirm (page-scoped override of the default Save action)
 //   - hold Select: go back one step, or cancel from the first step
+//   - UI Prev/Next (Left/Right Ctrl by default, i.e. the Magna buttons): step back/forward
 // The page-scoped Select hook keeps the normal Save behavior on every other page.
 class PointOfViewWizardPage final : public InGameUIPage
 {
@@ -33,6 +34,8 @@ public:
    void ReleaseAdjustedItem() override;
    void Save() override;
    bool OnUISelectAction() override;
+   void SelectPrevItem() override;
+   void SelectNextItem() override;
    bool UsesStandardActionItems() const override { return false; }
    bool IsFlipperNavNeeded() const override { return true; }
 
@@ -43,23 +46,32 @@ private:
    enum class StepId
    {
       Fit,
-      Vertical,
       Horizontal,
-      Size,
+      Vertical,
+      ScaleX,
+      ScaleY,
+      ScaleZ,
       Rotation,
       LookAt,
       FOV,
       Layback,
-      LensH,
-      LensV,
       Finish
    };
 
    enum class FinishChoice
    {
       Save,
+      Reset,
       Advanced,
       Discard,
+      Count
+   };
+
+   enum class ResetChoice
+   {
+      Previous,
+      Defaults,
+      Back,
       Count
    };
 
@@ -67,6 +79,7 @@ private:
    Settings& GetTableSettings() const;
    void OnViewChanged();
    bool IsStandalonePovEdit() const;
+   ViewSetup BuildDefaultViewSetup() const;
    void RebuildSteps();
    StepId CurrentStep() const;
    void GoToStep(int step);
@@ -74,6 +87,9 @@ private:
    void BackStep();
    void Confirm();
    void ExecuteFinishChoice(FinishChoice choice);
+   void ExecuteResetChoice(ResetChoice choice);
+   void RestorePreviousView();
+   void RestoreDefaultView();
    void SaveAndClose();
    void DiscardAndClose();
    void CloseAfterFinish();
@@ -108,6 +124,10 @@ private:
    string GetFinishChoiceDescription(FinishChoice choice) const;
    const char* GetFinishChoiceIcon(FinishChoice choice) const;
 
+   string GetResetChoiceLabel(ResetChoice choice) const;
+   string GetResetChoiceDescription(ResetChoice choice) const;
+   const char* GetResetChoiceIcon(ResetChoice choice) const;
+
    float GetSelectHoldProgress() const;
 
    // Cabinet UI drawing helpers
@@ -118,14 +138,18 @@ private:
    void RenderFloatControl(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont, StepId step);
    void RenderRotationControl(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
    void RenderFinishChoices(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
+   void RenderResetChoices(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
    void RenderPreview(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
 
    bool m_opened = false;
    bool m_staticPrepassDisabled = false;
    ViewSetupID m_viewSetupId = ViewSetupID::Cabinet;
    ViewSetup m_initialViewSetup;
+   ViewSetup m_defaultViewSetup;
    int m_initialAutoFitMode = 0;
    float m_initialAutoFitPos = 0.05f;
+   int m_defaultAutoFitMode = 0;
+   float m_defaultAutoFitPos = 0.05f;
    int m_autoFitMode = 0;
    float m_autoFitPos = 0.05f;
    float m_pendingRotation = 0.f;
@@ -154,6 +178,8 @@ private:
    uint64_t m_selectDownMs = 0;
 
    FinishChoice m_finishChoice = FinishChoice::Save;
+   bool m_resetMenu = false;
+   ResetChoice m_resetChoice = ResetChoice::Previous;
    unsigned int m_savedNotifId = 0;
    unsigned int m_glassNotifId = 0;
 };

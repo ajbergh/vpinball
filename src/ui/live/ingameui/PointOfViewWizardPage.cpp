@@ -28,12 +28,12 @@ namespace
    constexpr ImU32 kColAccentBright = IM_COL32(170, 215, 255, 255);
    constexpr ImU32 kColGreen = IM_COL32(126, 231, 162, 255);
    constexpr ImU32 kColRed = IM_COL32(255, 132, 144, 255);
-   constexpr ImU32 kColPanel = IM_COL32(12, 15, 23, 244);
-   constexpr ImU32 kColPanelBorder = IM_COL32(255, 255, 255, 36);
-   constexpr ImU32 kColCard = IM_COL32(255, 255, 255, 12);
-   constexpr ImU32 kColCardHover = IM_COL32(255, 255, 255, 24);
-   constexpr ImU32 kColCardSelected = IM_COL32(35, 68, 108, 235);
-   constexpr ImU32 kColCardBorder = IM_COL32(255, 255, 255, 30);
+   constexpr ImU32 kColPanel = IM_COL32(10, 13, 20, 158);
+   constexpr ImU32 kColPanelBorder = IM_COL32(255, 255, 255, 46);
+   constexpr ImU32 kColCard = IM_COL32(10, 13, 20, 66);
+   constexpr ImU32 kColCardHover = IM_COL32(24, 34, 50, 150);
+   constexpr ImU32 kColCardSelected = IM_COL32(33, 68, 108, 196);
+   constexpr ImU32 kColCardBorder = IM_COL32(255, 255, 255, 44);
    constexpr ImU32 kColSeparator = IM_COL32(255, 255, 255, 26);
 
    float TextW(ImFont* font, float size, const string& text) { return font->CalcTextSizeA(size, FLT_MAX, 0.f, text.c_str()).x; }
@@ -166,11 +166,17 @@ void PointOfViewWizardPage::Open(bool isBackwardAnimation)
    const Settings& settings = GetTableSettings();
    m_initialAutoFitMode = settings.GetPlayer_CabinetAutofitMode();
    m_initialAutoFitPos = settings.GetPlayer_CabinetAutofitPos();
+   m_defaultViewSetup = BuildDefaultViewSetup();
+   const Settings& appSettings = g_settingsService.GetAppSettings();
+   m_defaultAutoFitMode = appSettings.GetPlayer_CabinetAutofitMode();
+   m_defaultAutoFitPos = appSettings.GetPlayer_CabinetAutofitPos();
    m_autoFitMode = m_initialAutoFitMode;
    m_autoFitPos = m_initialAutoFitPos;
    m_fitEditable = m_viewSetupId == ViewSetupID::Cabinet && settings.GetPlayer_ScreenWidth() > 1.f && settings.GetPlayer_ScreenHeight() > 1.f;
    m_dirty = false;
    m_finishChoice = FinishChoice::Save;
+   m_resetMenu = false;
+   m_resetChoice = ResetChoice::Previous;
    m_selectHeld = false;
    m_selectLongFired = false;
    m_adjusting = false;
@@ -208,6 +214,37 @@ bool PointOfViewWizardPage::IsStandalonePovEdit() const
    return m_player->m_playMode == Player::PlayMode::EditPOV && m_player->m_ptable->m_liveBaseTable == nullptr && !m_player->HasFrontendSession();
 }
 
+ViewSetup PointOfViewWizardPage::BuildDefaultViewSetup() const
+{
+   using VPX::Properties::PropertyRegistry;
+   const auto& reg = Settings::GetRegistry();
+   const auto sel = [this](PropertyRegistry::PropId dt, PropertyRegistry::PropId fss, PropertyRegistry::PropId cab)
+   { return m_viewSetupId == ViewSetupID::Desktop ? dt : m_viewSetupId == ViewSetupID::FullSingleScreen ? fss : cab; };
+   const auto getFloat = [&](PropertyRegistry::PropId dt, PropertyRegistry::PropId fss, PropertyRegistry::PropId cab)
+   { return reg.GetFloatProperty(sel(dt, fss, cab))->m_def; };
+   const auto getEnum = [&](PropertyRegistry::PropId dt, PropertyRegistry::PropId fss, PropertyRegistry::PropId cab)
+   { return static_cast<ViewLayoutMode>(reg.GetEnumProperty(sel(dt, fss, cab))->m_def); };
+
+   ViewSetup vs;
+   vs.mMode = getEnum(Settings::m_propTableOverride_ViewDTMode, Settings::m_propTableOverride_ViewFSSMode, Settings::m_propTableOverride_ViewCabMode);
+   vs.mSceneScaleX = getFloat(Settings::m_propTableOverride_ViewDTScaleX, Settings::m_propTableOverride_ViewFSSScaleX, Settings::m_propTableOverride_ViewCabScaleX);
+   vs.mSceneScaleY = getFloat(Settings::m_propTableOverride_ViewDTScaleY, Settings::m_propTableOverride_ViewFSSScaleY, Settings::m_propTableOverride_ViewCabScaleY);
+   vs.mSceneScaleZ = getFloat(Settings::m_propTableOverride_ViewDTScaleZ, Settings::m_propTableOverride_ViewFSSScaleZ, Settings::m_propTableOverride_ViewCabScaleZ);
+   vs.mViewportRotation = ViewSetup::NormalizeViewportRotation(
+      getFloat(Settings::m_propTableOverride_ViewDTRotation, Settings::m_propTableOverride_ViewFSSRotation, Settings::m_propTableOverride_ViewCabRotation));
+   vs.mViewX = getFloat(Settings::m_propTableOverride_ViewDTPlayerX, Settings::m_propTableOverride_ViewFSSPlayerX, Settings::m_propTableOverride_ViewCabPlayerX);
+   vs.mViewY = getFloat(Settings::m_propTableOverride_ViewDTPlayerY, Settings::m_propTableOverride_ViewFSSPlayerY, Settings::m_propTableOverride_ViewCabPlayerY);
+   vs.mViewZ = getFloat(Settings::m_propTableOverride_ViewDTPlayerZ, Settings::m_propTableOverride_ViewFSSPlayerZ, Settings::m_propTableOverride_ViewCabPlayerZ);
+   vs.mLookAt = getFloat(Settings::m_propTableOverride_ViewDTLookAt, Settings::m_propTableOverride_ViewFSSLookAt, Settings::m_propTableOverride_ViewCabLookAt);
+   vs.mFOV = getFloat(Settings::m_propTableOverride_ViewDTFOV, Settings::m_propTableOverride_ViewFSSFOV, Settings::m_propTableOverride_ViewCabFOV);
+   vs.mLayback = getFloat(Settings::m_propTableOverride_ViewDTLayback, Settings::m_propTableOverride_ViewFSSLayback, Settings::m_propTableOverride_ViewCabLayback);
+   vs.mViewHOfs = getFloat(Settings::m_propTableOverride_ViewDTHOfs, Settings::m_propTableOverride_ViewFSSHOfs, Settings::m_propTableOverride_ViewCabHOfs);
+   vs.mViewVOfs = getFloat(Settings::m_propTableOverride_ViewDTVOfs, Settings::m_propTableOverride_ViewFSSVOfs, Settings::m_propTableOverride_ViewCabVOfs);
+   vs.mWindowTopZOfs = getFloat(Settings::m_propTableOverride_ViewDTWindowTop, Settings::m_propTableOverride_ViewFSSWindowTop, Settings::m_propTableOverride_ViewCabWindowTop);
+   vs.mWindowBottomZOfs = getFloat(Settings::m_propTableOverride_ViewDTWindowBot, Settings::m_propTableOverride_ViewFSSWindowBot, Settings::m_propTableOverride_ViewCabWindowBot);
+   return vs;
+}
+
 void PointOfViewWizardPage::RebuildSteps()
 {
    m_steps.clear();
@@ -215,12 +252,14 @@ void PointOfViewWizardPage::RebuildSteps()
    {
    case ViewLayoutMode::Window:
       if (m_viewSetupId == ViewSetupID::Cabinet)
-         m_steps = { StepId::Fit, StepId::Vertical, StepId::Horizontal, StepId::Size, StepId::Rotation, StepId::Finish };
+         m_steps = { StepId::Fit, StepId::Horizontal, StepId::Vertical, StepId::ScaleX, StepId::ScaleY, StepId::ScaleZ, StepId::Rotation, StepId::Finish };
       else
-         m_steps = { StepId::Vertical, StepId::Horizontal, StepId::Size, StepId::Rotation, StepId::Finish };
+         m_steps = { StepId::Horizontal, StepId::Vertical, StepId::ScaleX, StepId::ScaleY, StepId::ScaleZ, StepId::Rotation, StepId::Finish };
       break;
-   case ViewLayoutMode::Camera: m_steps = { StepId::LookAt, StepId::FOV, StepId::Size, StepId::LensH, StepId::LensV, StepId::Rotation, StepId::Finish }; break;
-   case ViewLayoutMode::Legacy: m_steps = { StepId::LookAt, StepId::FOV, StepId::Layback, StepId::Size, StepId::Rotation, StepId::Finish }; break;
+   case ViewLayoutMode::Camera:
+      m_steps = { StepId::LookAt, StepId::FOV, StepId::Horizontal, StepId::Vertical, StepId::ScaleX, StepId::ScaleY, StepId::ScaleZ, StepId::Rotation, StepId::Finish };
+      break;
+   case ViewLayoutMode::Legacy: m_steps = { StepId::LookAt, StepId::FOV, StepId::Layback, StepId::ScaleX, StepId::ScaleY, StepId::ScaleZ, StepId::Rotation, StepId::Finish }; break;
    }
 }
 
@@ -236,16 +275,16 @@ string PointOfViewWizardPage::GetStepTitle(StepId step) const
    const bool isLegacy = GetViewSetup().mMode == ViewLayoutMode::Legacy;
    switch (step)
    {
-   case StepId::Fit: return "Fit to your screen"s;
-   case StepId::Vertical: return "Vertical position"s;
-   case StepId::Horizontal: return "Horizontal position"s;
-   case StepId::Size: return "Zoom"s;
-   case StepId::Rotation: return "Rotation"s;
+   case StepId::Fit: return "Auto-fit"s;
+   case StepId::Horizontal: return "Horizontal Offset"s;
+   case StepId::Vertical: return "Vertical Offset"s;
+   case StepId::ScaleX: return "Table X Scale"s;
+   case StepId::ScaleY: return "Table Y Scale"s;
+   case StepId::ScaleZ: return "Table Z Scale"s;
+   case StepId::Rotation: return "Viewport Rotation"s;
    case StepId::LookAt: return isLegacy ? "Inclination"s : "Look at"s;
-   case StepId::FOV: return "Field of view"s;
+   case StepId::FOV: return "Field Of View"s;
    case StepId::Layback: return "Layback"s;
-   case StepId::LensH: return "Horizontal shift"s;
-   case StepId::LensV: return "Vertical shift"s;
    case StepId::Finish: return "Save your view"s;
    }
    return ""s;
@@ -256,18 +295,22 @@ string PointOfViewWizardPage::GetStepDescription(StepId step) const
    switch (step)
    {
    case StepId::Fit:
-      return m_fitEditable ? "Choose how the table fills your cabinet screen. The view updates as you change it."s
-                           : "Set the cabinet screen size in Cabinet Settings first, then come back here to fit the table."s;
-   case StepId::Vertical: return "Shift the table up or down on the screen. Use the flippers to adjust."s;
-   case StepId::Horizontal: return "Shift the table left or right on the screen. Use the flippers to adjust."s;
-   case StepId::Size: return "Make the table larger or smaller. All axes stay locked together."s;
-   case StepId::Rotation: return "Turn the rendered view to match your screen. Applied on save so these controls stay upright."s;
-   case StepId::LookAt: return GetViewSetup().mMode == ViewLayoutMode::Legacy ? "Tilt the camera view of the table."s : "Choose where the camera is aimed on the playfield."s;
-   case StepId::FOV: return "Widen or narrow the perspective."s;
-   case StepId::Layback: return "Adjust the visual perspective stretch."s;
-   case StepId::LensH: return "Shift the perspective left or right."s;
-   case StepId::LensV: return "Shift the perspective up or down."s;
-   case StepId::Finish: return "Review your changes. Save them for this table, open advanced settings, or discard and exit."s;
+      return m_fitEditable ? "Choose Cabinet Auto-fit mode. Pick Manual to fine-tune the table with the offsets and scales."s
+                           : "Set the cabinet screen size in Cabinet Settings first, then come back here to auto-fit the table."s;
+   case StepId::Horizontal: return "Horizontal Offset: shifts the rendered view left or right, in centimeters."s;
+   case StepId::Vertical: return "Vertical Offset: shifts the rendered view up or down, in centimeters."s;
+   case StepId::ScaleX: return "Table X Scale: stretches the scene along the playfield width axis."s;
+   case StepId::ScaleY: return "Table Y Scale: stretches the scene along the playfield height axis."s;
+   case StepId::ScaleZ:
+      return GetViewSetup().mMode == ViewLayoutMode::Window ? "Table Z Scale: adjusts depth scaling. Window view keeps Y and Z scales linked."s
+                                                            : "Table Z Scale: stretches the scene along the vertical axis."s;
+   case StepId::Rotation: return "Viewport Rotation: turns the rendered view in quarter turns. Applied on save so these controls stay upright."s;
+   case StepId::LookAt:
+      return GetViewSetup().mMode == ViewLayoutMode::Legacy ? "Inclination: tilt of the camera view, in degrees."s
+                                                            : "Look at: point of the playfield the camera is aimed at, in percent."s;
+   case StepId::FOV: return "Field Of View: widens or narrows the vertical perspective, in degrees."s;
+   case StepId::Layback: return "Layback: fake visual stretch giving more depth (Legacy mode only)."s;
+   case StepId::Finish: return "Review your changes. Save them for this table, reset them, open advanced settings, or discard and exit."s;
    }
    return ""s;
 }
@@ -279,13 +322,13 @@ const char* PointOfViewWizardPage::GetStepIcon(StepId step) const
    case StepId::Fit: return ICON_LC_SCALE_3D;
    case StepId::Vertical: return ICON_LC_MOVE_VERTICAL;
    case StepId::Horizontal: return ICON_LC_MOVE_HORIZONTAL;
-   case StepId::Size: return ICON_LC_SCALE_3D;
+   case StepId::ScaleX: return ICON_LC_RECTANGLE_HORIZONTAL;
+   case StepId::ScaleY: return ICON_LC_RECTANGLE_VERTICAL;
+   case StepId::ScaleZ: return ICON_LC_SCALE_3D;
    case StepId::Rotation: return ICON_LC_REFRESH_CW;
    case StepId::LookAt: return ICON_LC_EYE;
    case StepId::FOV: return ICON_LC_LENS;
    case StepId::Layback: return ICON_LC_ROTATE_3D;
-   case StepId::LensH: return ICON_LC_MOVE_HORIZONTAL;
-   case StepId::LensV: return ICON_LC_MOVE_VERTICAL;
    case StepId::Finish: return ICON_LC_SAVE;
    }
    return ICON_LC_SLIDERS_HORIZONTAL;
@@ -297,12 +340,12 @@ bool PointOfViewWizardPage::IsFloatStep(StepId step) const
    {
    case StepId::Vertical:
    case StepId::Horizontal:
-   case StepId::Size:
+   case StepId::ScaleX:
+   case StepId::ScaleY:
+   case StepId::ScaleZ:
    case StepId::LookAt:
    case StepId::FOV:
-   case StepId::Layback:
-   case StepId::LensH:
-   case StepId::LensV: return true;
+   case StepId::Layback: return true;
    default: return false;
    }
 }
@@ -311,12 +354,13 @@ bool PointOfViewWizardPage::IsFineTuneStep(StepId step) const
 {
    if (GetViewSetup().mMode != ViewLayoutMode::Window)
       return false;
-   return step == StepId::Vertical || step == StepId::Horizontal || step == StepId::Size || step == StepId::Rotation;
+   return step == StepId::Vertical || step == StepId::Horizontal || step == StepId::ScaleX || step == StepId::ScaleY || step == StepId::ScaleZ
+      || step == StepId::Rotation;
 }
 
 bool PointOfViewWizardPage::IsSymmetricStep(StepId step) const
 {
-   return step == StepId::Vertical || step == StepId::Horizontal || step == StepId::LensH || step == StepId::LensV || step == StepId::Layback;
+   return step == StepId::Vertical || step == StepId::Horizontal || step == StepId::Layback;
 }
 
 float PointOfViewWizardPage::GetZoomDisplayScale() const
@@ -332,12 +376,12 @@ float PointOfViewWizardPage::GetFloatValue(StepId step) const
    {
    case StepId::Vertical: return vs.mViewVOfs;
    case StepId::Horizontal: return vs.mViewHOfs;
-   case StepId::Size: return vs.mSceneScaleX * GetZoomDisplayScale();
+   case StepId::ScaleX: return vs.mSceneScaleX * GetZoomDisplayScale();
+   case StepId::ScaleY: return vs.mSceneScaleY * GetZoomDisplayScale();
+   case StepId::ScaleZ: return vs.mSceneScaleZ * GetZoomDisplayScale();
    case StepId::LookAt: return vs.mLookAt;
    case StepId::FOV: return vs.mFOV;
    case StepId::Layback: return vs.mLayback;
-   case StepId::LensH: return vs.mViewHOfs;
-   case StepId::LensV: return vs.mViewVOfs;
    default: return 0.f;
    }
 }
@@ -350,19 +394,20 @@ void PointOfViewWizardPage::SetFloatValue(StepId step, float value)
    {
    case StepId::Vertical: vs.mViewVOfs = value; break;
    case StepId::Horizontal: vs.mViewHOfs = value; break;
-   case StepId::Size:
-   {
-      const float raw = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f);
-      vs.mSceneScaleX = raw;
-      vs.mSceneScaleY = raw;
-      vs.mSceneScaleZ = raw;
+   case StepId::ScaleX: vs.mSceneScaleX = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f); break;
+   case StepId::ScaleY:
+      vs.mSceneScaleY = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f);
+      if (vs.mMode == ViewLayoutMode::Window)
+         vs.mSceneScaleZ = vs.mSceneScaleY; // Window projection keeps Y and Z scaling equal
       break;
-   }
+   case StepId::ScaleZ:
+      vs.mSceneScaleZ = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f);
+      if (vs.mMode == ViewLayoutMode::Window)
+         vs.mSceneScaleY = vs.mSceneScaleZ;
+      break;
    case StepId::LookAt: vs.mLookAt = value; break;
    case StepId::FOV: vs.mFOV = value; break;
    case StepId::Layback: vs.mLayback = value; break;
-   case StepId::LensH: vs.mViewHOfs = value; break;
-   case StepId::LensV: vs.mViewVOfs = value; break;
    default: return;
    }
    if (IsFineTuneStep(step))
@@ -377,12 +422,12 @@ float PointOfViewWizardPage::GetFloatMin(StepId step) const
    {
    case StepId::Vertical: return -20.f;
    case StepId::Horizontal: return -30.f;
-   case StepId::Size: return 0.5f * GetZoomDisplayScale();
+   case StepId::ScaleX:
+   case StepId::ScaleY:
+   case StepId::ScaleZ: return 0.5f * GetZoomDisplayScale();
    case StepId::LookAt: return 0.f;
    case StepId::FOV: return 25.f;
    case StepId::Layback: return -90.f;
-   case StepId::LensH: return -30.f;
-   case StepId::LensV: return -20.f;
    default: return 0.f;
    }
 }
@@ -393,12 +438,12 @@ float PointOfViewWizardPage::GetFloatMax(StepId step) const
    {
    case StepId::Vertical: return 50.f;
    case StepId::Horizontal: return 30.f;
-   case StepId::Size: return 1.5f * GetZoomDisplayScale();
+   case StepId::ScaleX:
+   case StepId::ScaleY:
+   case StepId::ScaleZ: return 1.5f * GetZoomDisplayScale();
    case StepId::LookAt: return 100.f;
    case StepId::FOV: return 90.f;
    case StepId::Layback: return 90.f;
-   case StepId::LensH: return 30.f;
-   case StepId::LensV: return 50.f;
    default: return 1.f;
    }
 }
@@ -408,10 +453,10 @@ float PointOfViewWizardPage::GetFloatStep(StepId step) const
    switch (step)
    {
    case StepId::Vertical:
-   case StepId::Horizontal:
-   case StepId::LensH:
-   case StepId::LensV: return 0.5f;
-   case StepId::Size: return 1.f;
+   case StepId::Horizontal: return 0.5f;
+   case StepId::ScaleX:
+   case StepId::ScaleY:
+   case StepId::ScaleZ:
    case StepId::LookAt:
    case StepId::FOV:
    case StepId::Layback: return 1.f;
@@ -441,14 +486,14 @@ string PointOfViewWizardPage::FormatFloatValue(StepId step, float value) const
    {
    case StepId::Vertical:
    case StepId::Horizontal:
-   case StepId::LensH:
-   case StepId::LensV:
    {
       if (fabsf(value) < 0.05f)
          value = 0.f;
       return std::format("{:+.1f} cm", value);
    }
-   case StepId::Size: return std::format("{:.0f} %", value);
+   case StepId::ScaleX:
+   case StepId::ScaleY:
+   case StepId::ScaleZ: return std::format("{:.0f} %", value);
    case StepId::LookAt: return GetViewSetup().mMode == ViewLayoutMode::Legacy ? std::format("{:.1f} deg", value) : std::format("{:.0f} %", value);
    case StepId::FOV: return std::format("{:.0f} deg", value);
    case StepId::Layback: return std::format("{:+.0f} deg", value);
@@ -470,7 +515,7 @@ vector<std::pair<string, string>> PointOfViewWizardPage::GetSummaryRows() const
    {
       if (step == StepId::Finish)
          continue;
-      string label = step == StepId::Fit ? "Fitting"s : GetStepTitle(step);
+      string label = GetStepTitle(step);
       string value;
       if (step == StepId::Fit)
          value = GetFitChoiceLabel(m_autoFitMode);
@@ -488,8 +533,8 @@ string PointOfViewWizardPage::GetFitChoiceLabel(int choice) const
    switch (choice)
    {
    case 0: return "Manual"s;
-   case 1: return "Fit table"s;
-   case 2: return "Fill screen"s;
+   case 1: return "Fit Table"s;
+   case 2: return "Fit Screen"s;
    default: return ""s;
    }
 }
@@ -498,7 +543,7 @@ string PointOfViewWizardPage::GetFitChoiceDescription(int choice) const
 {
    switch (choice)
    {
-   case 0: return "Keep the current view and fine-tune it with the next steps."s;
+   case 0: return "Keep the current view and fine-tune it with the offsets and scales."s;
    case 1: return "Fit the whole table on screen without stretching. Recommended."s;
    case 2: return "Stretch the table to fill the whole screen."s;
    default: return ""s;
@@ -540,6 +585,7 @@ string PointOfViewWizardPage::GetFinishChoiceLabel(FinishChoice choice) const
    switch (choice)
    {
    case FinishChoice::Save: return "Save for this table"s;
+   case FinishChoice::Reset: return "Reset view"s;
    case FinishChoice::Advanced: return "Advanced settings"s;
    case FinishChoice::Discard: return "Discard & exit"s;
    default: return ""s;
@@ -551,6 +597,7 @@ string PointOfViewWizardPage::GetFinishChoiceDescription(FinishChoice choice) co
    switch (choice)
    {
    case FinishChoice::Save: return "Store these settings in this table's settings file. The table file is not modified."s;
+   case FinishChoice::Reset: return "Restore the previous view or the table's default view without leaving the wizard."s;
    case FinishChoice::Advanced: return "Open the full Point of View page with all camera and window parameters."s;
    case FinishChoice::Discard: return "Leave without saving and restore the previous view."s;
    default: return ""s;
@@ -562,9 +609,43 @@ const char* PointOfViewWizardPage::GetFinishChoiceIcon(FinishChoice choice) cons
    switch (choice)
    {
    case FinishChoice::Save: return ICON_LC_SAVE;
+   case FinishChoice::Reset: return ICON_LC_UNDO_2;
    case FinishChoice::Advanced: return ICON_LC_SETTINGS;
    case FinishChoice::Discard: return ICON_LC_X;
    default: return ICON_LC_SAVE;
+   }
+}
+
+string PointOfViewWizardPage::GetResetChoiceLabel(ResetChoice choice) const
+{
+   switch (choice)
+   {
+   case ResetChoice::Previous: return "Restore previous view"s;
+   case ResetChoice::Defaults: return "Restore table defaults"s;
+   case ResetChoice::Back: return "Back"s;
+   default: return ""s;
+   }
+}
+
+string PointOfViewWizardPage::GetResetChoiceDescription(ResetChoice choice) const
+{
+   switch (choice)
+   {
+   case ResetChoice::Previous: return "Undo all changes made in this wizard and return to the first step."s;
+   case ResetChoice::Defaults: return "Reset the table to its default Point of View and return to the first step."s;
+   case ResetChoice::Back: return "Return to the finish actions without changing the view."s;
+   default: return ""s;
+   }
+}
+
+const char* PointOfViewWizardPage::GetResetChoiceIcon(ResetChoice choice) const
+{
+   switch (choice)
+   {
+   case ResetChoice::Previous: return ICON_LC_UNDO_2;
+   case ResetChoice::Defaults: return ICON_LC_REFRESH_CW;
+   case ResetChoice::Back: return ICON_LC_CIRCLE_ARROW_LEFT;
+   default: return ICON_LC_UNDO_2;
    }
 }
 
@@ -597,6 +678,11 @@ void PointOfViewWizardPage::NextStep()
 
 void PointOfViewWizardPage::BackStep()
 {
+   if (m_resetMenu)
+   {
+      m_resetMenu = false;
+      return;
+   }
    if (m_step > 0)
       GoToStep(m_step - 1);
    else
@@ -607,9 +693,40 @@ void PointOfViewWizardPage::Confirm()
 {
    if (!m_opened)
       return;
+   if (m_resetMenu)
+   {
+      ExecuteResetChoice(m_resetChoice);
+      return;
+   }
    if (CurrentStep() == StepId::Finish)
    {
       ExecuteFinishChoice(m_finishChoice);
+      return;
+   }
+   NextStep();
+}
+
+void PointOfViewWizardPage::SelectPrevItem()
+{
+   if (!m_opened)
+      return;
+   if (m_resetMenu)
+   {
+      constexpr int count = static_cast<int>(ResetChoice::Count);
+      m_resetChoice = static_cast<ResetChoice>((static_cast<int>(m_resetChoice) + count - 1) % count);
+      return;
+   }
+   BackStep();
+}
+
+void PointOfViewWizardPage::SelectNextItem()
+{
+   if (!m_opened)
+      return;
+   if (m_resetMenu)
+   {
+      constexpr int count = static_cast<int>(ResetChoice::Count);
+      m_resetChoice = static_cast<ResetChoice>((static_cast<int>(m_resetChoice) + 1) % count);
       return;
    }
    NextStep();
@@ -620,6 +737,11 @@ void PointOfViewWizardPage::ExecuteFinishChoice(FinishChoice choice)
    switch (choice)
    {
    case FinishChoice::Save: SaveAndClose(); break;
+   case FinishChoice::Reset:
+      m_resetMenu = true;
+      m_resetChoice = ResetChoice::Previous;
+      RequestRebuild();
+      break;
    case FinishChoice::Advanced:
    {
       ViewSetup& vs = GetViewSetup();
@@ -635,6 +757,52 @@ void PointOfViewWizardPage::ExecuteFinishChoice(FinishChoice choice)
    case FinishChoice::Discard: DiscardAndClose(); break;
    default: break;
    }
+}
+
+void PointOfViewWizardPage::ExecuteResetChoice(ResetChoice choice)
+{
+   switch (choice)
+   {
+   case ResetChoice::Previous: RestorePreviousView(); break;
+   case ResetChoice::Defaults: RestoreDefaultView(); break;
+   case ResetChoice::Back:
+      m_resetMenu = false;
+      RequestRebuild();
+      break;
+   default: break;
+   }
+}
+
+void PointOfViewWizardPage::RestorePreviousView()
+{
+   GetViewSetup() = m_initialViewSetup;
+   m_autoFitMode = m_initialAutoFitMode;
+   m_autoFitPos = m_initialAutoFitPos;
+   m_pendingRotation = m_initialViewSetup.mViewportRotation;
+   m_dirty = false;
+   m_resetMenu = false;
+   m_adjusting = false;
+   m_adjustDirection = 0;
+   OnViewChanged();
+   RebuildSteps();
+   GoToStep(0);
+   RequestRebuild();
+}
+
+void PointOfViewWizardPage::RestoreDefaultView()
+{
+   GetViewSetup() = m_defaultViewSetup;
+   m_autoFitMode = m_defaultAutoFitMode;
+   m_autoFitPos = m_defaultAutoFitPos;
+   m_pendingRotation = m_defaultViewSetup.mViewportRotation;
+   m_dirty = true;
+   m_resetMenu = false;
+   m_adjusting = false;
+   m_adjustDirection = 0;
+   OnViewChanged();
+   RebuildSteps();
+   GoToStep(0);
+   RequestRebuild();
 }
 
 bool PointOfViewWizardPage::OnUISelectAction()
@@ -780,6 +948,14 @@ void PointOfViewWizardPage::AdjustItem(float direction, bool isInitialPress)
 {
    if (!m_opened || m_steps.empty())
       return;
+   if (m_resetMenu)
+   {
+      if (!isInitialPress)
+         return;
+      constexpr int count = static_cast<int>(ResetChoice::Count);
+      m_resetChoice = static_cast<ResetChoice>((static_cast<int>(m_resetChoice) + (direction > 0.f ? 1 : count - 1)) % count);
+      return;
+   }
    const StepId step = CurrentStep();
    if (step == StepId::Finish)
    {
@@ -888,7 +1064,8 @@ void PointOfViewWizardPage::RenderCabinetUI()
 
    // On wide frames the panel docks to the right, keeping a large part of the live
    // table preview visible on the left. On square/portrait cabinet frames the panel
-   // fills the lower UI inset and the live table stays visible above it.
+   // docks to the bottom of the UI inset, stays translucent and keeps more of the
+   // live playfield visible above and behind it.
    ImVec4 panel;
    if (wide)
    {
@@ -897,7 +1074,8 @@ void PointOfViewWizardPage::RenderCabinetUI()
    }
    else
    {
-      panel = content;
+      const float panelH = std::min(content.w, std::max(500.f * dpi, content.w * 0.70f));
+      panel = ImVec4(content.x, content.y + content.w - panelH, content.z, panelH);
    }
 
    if (wide && content.z - panel.z > 150.f * dpi)
@@ -910,14 +1088,14 @@ void PointOfViewWizardPage::RenderCabinetUI()
       const float textW = TrackedTextWidth(font, badgeSize, badgeText, badgeSize * 0.12f);
       const float iconW = TextW(font, badgeSize * 1.2f, ICON_LC_EYE);
       const float badgeW = iconW + 8.f * dpi + textW + 24.f * dpi;
-      DrawRoundedCard(dl, badgePos, badgePos + ImVec2(badgeW, badgeH), badgeH * 0.5f, IM_COL32(10, 13, 20, 190), IM_COL32(255, 255, 255, 34), 1.f, dpi);
+      DrawRoundedCard(dl, badgePos, badgePos + ImVec2(badgeW, badgeH), badgeH * 0.5f, IM_COL32(10, 13, 20, 145), IM_COL32(255, 255, 255, 40), 1.f, dpi);
       dl->AddText(font, badgeSize * 1.2f, ImVec2(badgePos.x + 11.f * dpi, badgePos.y + (badgeH - badgeSize * 1.35f) * 0.5f), kColAccent, ICON_LC_EYE);
       DrawTrackedText(dl, font, badgeSize, ImVec2(badgePos.x + 11.f * dpi + iconW + 8.f * dpi, badgePos.y + (badgeH - badgeSize * 1.25f) * 0.5f), kColDim, badgeText,
          badgeSize * 0.12f);
    }
 
    const float panelRadius = 20.f * dpi;
-   dl->AddRectFilled(ImVec2(panel.x + 4.f * dpi, panel.y + 6.f * dpi), ImVec2(panel.x + panel.z + 4.f * dpi, panel.y + panel.w + 6.f * dpi), IM_COL32(0, 0, 0, 70), panelRadius);
+   dl->AddRectFilled(ImVec2(panel.x + 4.f * dpi, panel.y + 6.f * dpi), ImVec2(panel.x + panel.z + 4.f * dpi, panel.y + panel.w + 6.f * dpi), IM_COL32(0, 0, 0, 46), panelRadius);
    dl->AddRectFilled(ImVec2(panel.x, panel.y), ImVec2(panel.x + panel.z, panel.y + panel.w), kColPanel, panelRadius);
    dl->AddRect(ImVec2(panel.x, panel.y), ImVec2(panel.x + panel.z, panel.y + panel.w), kColPanelBorder, panelRadius, 0, 1.2f * dpi);
    // Subtle accent hairline along the top edge
@@ -925,7 +1103,7 @@ void PointOfViewWizardPage::RenderCabinetUI()
 
    const float pad = clamp(std::min(panel.z, panel.w) * 0.035f, 16.f * dpi, 28.f * dpi);
    const ImVec4 inner(panel.x + pad, panel.y + pad, panel.z - 2.f * pad, panel.w - 2.f * pad);
-   const float hintH = clamp(baseFont * 3.05f, 56.f * dpi, 84.f * dpi);
+   const float hintH = clamp(baseFont * 2.85f, 52.f * dpi, 78.f * dpi);
    const float gap = 12.f * dpi;
    const ImVec4 hintsRect(inner.x, inner.y + inner.w - hintH, inner.z, hintH);
    const ImVec4 mainRect(inner.x, inner.y, inner.z, inner.w - hintH - gap);
@@ -961,14 +1139,17 @@ void PointOfViewWizardPage::RenderHeader(ImDrawList* dl, ImFont* font, const ImV
    const float eyebrowY = rect.y + padY;
    DrawTrackedText(dl, font, eyebrowSize, ImVec2(contentX, eyebrowY), kColAccent, "CABINET VIEW SETUP"s, eyebrowSize * 0.13f);
 
+   const string headerTitle = m_resetMenu ? "Reset view"s : GetStepTitle(step);
+   const string headerDesc = m_resetMenu ? "Restore the previous view or the table's default Point of View, then return to the first step."s : GetStepDescription(step);
+
    const float titleY = eyebrowY + eyebrowSize * 1.45f;
-   const string title = Ellipsize(font, titleSize, GetStepTitle(step), leftW - 16.f * dpi);
+   const string title = Ellipsize(font, titleSize, headerTitle, leftW - 16.f * dpi);
    dl->AddText(font, titleSize, ImVec2(contentX, titleY), kColText, title.c_str());
 
    const float descY = titleY + font->CalcTextSizeA(titleSize, FLT_MAX, 0.f, "Ag").y + 3.f * dpi;
-   const float descH = std::min(rect.y + rect.w - descY, font->CalcTextSizeA(descSize, FLT_MAX, leftW - 16.f * dpi, GetStepDescription(step).c_str()).y);
+   const float descH = std::min(rect.y + rect.w - descY, font->CalcTextSizeA(descSize, FLT_MAX, leftW - 16.f * dpi, headerDesc.c_str()).y);
    if (descH > 0.f)
-      DrawWrappedText(dl, font, descSize, ImVec2(contentX, descY), kColDim, GetStepDescription(step), leftW - 16.f * dpi);
+      DrawWrappedText(dl, font, descSize, ImVec2(contentX, descY), kColDim, headerDesc, leftW - 16.f * dpi);
 
    // Right side
    const float rightX = rect.x + rect.z - 2.f * dpi;
@@ -986,18 +1167,21 @@ void PointOfViewWizardPage::RenderHeader(ImDrawList* dl, ImFont* font, const ImV
 
    const float stepY = pillMin.y + pillH + 8.f * dpi;
    const float stepSize = std::max(10.f * dpi, baseFont * 0.66f);
-   const string stepText = std::format("STEP {} OF {}", stepIndex + 1, stepCount);
+   const string stepText = m_resetMenu ? "RESET VIEW"s : std::format("STEP {} OF {}", stepIndex + 1, stepCount);
    DrawTrackedTextRight(dl, font, stepSize, rightX, stepY, kColFaint, stepText, stepSize * 0.10f);
 
-   const float segY = stepY + stepSize * 1.65f;
-   const float segH = 5.f * dpi;
-   const float segGap = 4.f * dpi;
-   const float segW = (rightW - segGap * (stepCount - 1)) / std::max(1, stepCount);
-   for (int i = 0; i < stepCount; ++i)
+   if (!m_resetMenu)
    {
-      const float x0 = rightX - rightW + i * (segW + segGap);
-      const ImU32 col = i == stepIndex ? kColAccent : (i < stepIndex ? IM_COL32(112, 182, 255, 150) : IM_COL32(255, 255, 255, 30));
-      dl->AddRectFilled(ImVec2(x0, segY), ImVec2(x0 + segW, segY + segH), col, segH * 0.5f);
+      const float segY = stepY + stepSize * 1.65f;
+      const float segH = 5.f * dpi;
+      const float segGap = 4.f * dpi;
+      const float segW = (rightW - segGap * (stepCount - 1)) / std::max(1, stepCount);
+      for (int i = 0; i < stepCount; ++i)
+      {
+         const float x0 = rightX - rightW + i * (segW + segGap);
+         const ImU32 col = i == stepIndex ? kColAccent : (i < stepIndex ? IM_COL32(112, 182, 255, 150) : IM_COL32(255, 255, 255, 30));
+         dl->AddRectFilled(ImVec2(x0, segY), ImVec2(x0 + segW, segY + segH), col, segH * 0.5f);
+      }
    }
 }
 
@@ -1005,11 +1189,16 @@ void PointOfViewWizardPage::RenderDeck(ImDrawList* dl, ImFont* font, const ImVec
 {
    const StepId step = CurrentStep();
    const ImVec4 deck(rect.x, rect.y, rect.z, rect.w);
-   dl->AddRectFilled(ImVec2(deck.x, deck.y), ImVec2(deck.x + deck.z, deck.y + deck.w), IM_COL32(255, 255, 255, 8), 14.f * dpi);
-   dl->AddRect(ImVec2(deck.x, deck.y), ImVec2(deck.x + deck.z, deck.y + deck.w), IM_COL32(255, 255, 255, 22), 14.f * dpi, 0, 1.f * dpi);
+   dl->AddRectFilled(ImVec2(deck.x, deck.y), ImVec2(deck.x + deck.z, deck.y + deck.w), IM_COL32(10, 13, 20, 46), 14.f * dpi);
+   dl->AddRect(ImVec2(deck.x, deck.y), ImVec2(deck.x + deck.z, deck.y + deck.w), IM_COL32(255, 255, 255, 30), 14.f * dpi, 0, 1.f * dpi);
 
    const float deckPad = clamp(std::min(deck.z, deck.w) * 0.04f, 12.f * dpi, 22.f * dpi);
    const ImVec4 inner(deck.x + deckPad, deck.y + deckPad, deck.z - 2.f * deckPad, deck.w - 2.f * deckPad);
+   if (m_resetMenu)
+   {
+      RenderResetChoices(dl, font, inner, dpi, baseFont);
+      return;
+   }
    const bool showPreview = step != StepId::Finish && inner.z >= 560.f * dpi && inner.w >= 190.f * dpi;
    const float previewW = showPreview ? clamp(inner.z * 0.30f, 180.f * dpi, 280.f * dpi) : 0.f;
    const float colGap = showPreview ? 18.f * dpi : 0.f;
@@ -1028,7 +1217,7 @@ void PointOfViewWizardPage::RenderDeck(ImDrawList* dl, ImFont* font, const ImVec
    }
    else if (step == StepId::Finish)
    {
-      const float summaryW = inner.z * 0.40f;
+      const float summaryW = inner.z * 0.43f;
       const ImVec4 summaryRect(inner.x, inner.y, summaryW, inner.w);
       const ImVec4 choicesRect(inner.x + summaryW + 18.f * dpi, inner.y, inner.z - summaryW - 18.f * dpi, inner.w);
       // Summary column
@@ -1092,6 +1281,8 @@ void PointOfViewWizardPage::RenderPreview(ImDrawList* dl, ImFont* font, const Im
       ? clamp((m_player->m_ptable->m_right - m_player->m_ptable->m_left) / (m_player->m_ptable->m_bottom - m_player->m_ptable->m_top), 0.35f, 0.65f)
       : 0.45f;
    float scale = 0.84f;
+   float scaleX = 1.f;
+   float scaleY = 1.f;
    float offsetX = 0.f;
    float offsetY = 0.f;
    const ViewSetup& vs = GetViewSetup();
@@ -1114,18 +1305,23 @@ void PointOfViewWizardPage::RenderPreview(ImDrawList* dl, ImFont* font, const Im
       const float v = m_animInitialized ? m_animValue : GetFloatValue(step);
       offsetX = clamp(v / 30.f, -1.f, 1.f) * screenW * 0.28f;
    }
-   else if (step == StepId::Size)
+   else if (step == StepId::ScaleX)
    {
       const float norm = GetFloatNormalized(step, m_animInitialized ? m_animValue : GetFloatValue(step));
-      scale = 0.70f + norm * 0.52f;
+      scaleX = 0.70f + norm * 0.60f;
+   }
+   else if (step == StepId::ScaleY || step == StepId::ScaleZ)
+   {
+      const float norm = GetFloatNormalized(step, m_animInitialized ? m_animValue : GetFloatValue(step));
+      scaleY = 0.70f + norm * 0.60f;
    }
    else if (step == StepId::Rotation)
    {
       scale = 0.84f;
    }
 
-   float tableW = screenW * tableAspect * 1.42f * scale;
-   float tableH = screenH * scale * 0.94f;
+   float tableW = screenW * tableAspect * 1.42f * scale * scaleX;
+   float tableH = screenH * scale * 0.94f * scaleY;
    if (step == StepId::Fit && m_autoFitMode == 1)
    {
       // Fit table: preserve the table proportions inside the screen
@@ -1387,42 +1583,52 @@ void PointOfViewWizardPage::RenderRotationControl(ImDrawList* dl, ImFont* font, 
 void PointOfViewWizardPage::RenderFinishChoices(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont)
 {
    constexpr int count = static_cast<int>(FinishChoice::Count);
+   constexpr int cols = 2;
    const float gap = 9.f * dpi;
-   const float cardH = (rect.w - gap * (count - 1)) / count;
-   const float labelSize = std::max(14.f * dpi, baseFont * 1.12f);
-   const float descSize = std::max(11.f * dpi, baseFont * 0.78f);
-   const float iconSize = std::max(22.f * dpi, baseFont * 1.52f);
+   const float cardW = (rect.z - gap * (cols - 1)) / cols;
+   const float cardH = (rect.w - gap) * 0.5f;
+   const float labelSize = std::max(12.f * dpi, baseFont * 0.96f);
+   const float descSize = std::max(10.f * dpi, baseFont * 0.72f);
+   const float iconSize = std::max(18.f * dpi, baseFont * 1.20f);
    const int selected = static_cast<int>(m_finishChoice);
 
    for (int i = 0; i < count; ++i)
    {
       const FinishChoice choice = static_cast<FinishChoice>(i);
-      const ImVec2 cardMin(rect.x, rect.y + i * (cardH + gap));
-      const ImVec2 cardMax(rect.x + rect.z, cardMin.y + cardH);
+      const int col = i % cols;
+      const int row = i / cols;
+      const ImVec2 cardMin(rect.x + col * (cardW + gap), rect.y + row * (cardH + gap));
+      const ImVec2 cardMax(cardMin.x + cardW, cardMin.y + cardH);
       ImGui::SetCursorScreenPos(cardMin);
-      const bool clicked = ImGui::InvisibleButton(std::format("##povwiz_finish_{}", i).c_str(), ImVec2(rect.z, cardH));
+      const bool clicked = ImGui::InvisibleButton(std::format("##povwiz_finish_{}", i).c_str(), ImVec2(cardW, cardH));
       const bool hovered = ImGui::IsItemHovered();
       const bool isSelected = i == selected;
       const ImU32 accent = choice == FinishChoice::Save ? kColGreen : choice == FinishChoice::Discard ? kColRed : kColAccent;
-      const ImU32 bg = isSelected ? (choice == FinishChoice::Save ? IM_COL32(26, 84, 56, 225) : choice == FinishChoice::Discard ? IM_COL32(88, 36, 44, 225) : kColCardSelected)
+      const ImU32 bg = isSelected ? (choice == FinishChoice::Save ? IM_COL32(26, 84, 56, 190) : choice == FinishChoice::Discard ? IM_COL32(88, 36, 44, 190) : kColCardSelected)
                                   : hovered ? kColCardHover : kColCard;
-      const ImU32 border = isSelected ? accent : hovered ? IM_COL32(255, 255, 255, 70) : kColCardBorder;
+      const ImU32 border = isSelected ? accent : hovered ? IM_COL32(255, 255, 255, 80) : kColCardBorder;
       DrawRoundedCard(dl, cardMin, cardMax, 11.f * dpi, bg, border, isSelected ? 2.2f : 1.f, dpi);
       if (isSelected)
          dl->AddRectFilled(ImVec2(cardMin.x, cardMin.y + 8.f * dpi), ImVec2(cardMin.x + 4.f * dpi, cardMax.y - 8.f * dpi), accent, 2.f * dpi);
 
-      const float padX = 16.f * dpi;
-      dl->AddText(font, iconSize, ImVec2(cardMin.x + padX, cardMin.y + (cardH - iconSize * 1.2f) * 0.5f), isSelected ? accent : kColDim, GetFinishChoiceIcon(choice));
-      const float textX = cardMin.x + padX + iconSize + 12.f * dpi;
-      const float textMaxW = cardMax.x - textX - 20.f * dpi;
-      const bool showDesc = cardH > 44.f * dpi;
+      const float padX = 11.f * dpi;
+      const float padY = 11.f * dpi;
+      dl->AddText(font, iconSize, ImVec2(cardMin.x + padX, cardMin.y + padY), isSelected ? accent : kColDim, GetFinishChoiceIcon(choice));
+      const float textX = cardMin.x + padX + iconSize + 9.f * dpi;
+      const float labelMaxW = cardMax.x - textX - padX;
+      const string label = Ellipsize(font, labelSize, GetFinishChoiceLabel(choice), labelMaxW);
+      dl->AddText(font, labelSize, ImVec2(textX, cardMin.y + padY + (iconSize * 1.15f - labelSize * 1.2f) * 0.5f), isSelected ? kColText : kColDim, label.c_str());
+      const float descY = cardMin.y + padY + iconSize * 1.25f + 5.f * dpi;
+      const float descMaxW = cardW - 2.f * padX;
+      const float descAvailH = cardMax.y - descY - padY;
       const string desc = GetFinishChoiceDescription(choice);
-      const float descH = showDesc ? TextSizeWrapped(font, descSize, desc, textMaxW).y : 0.f;
-      const float textBlockH = labelSize * 1.28f + (showDesc ? descH + 3.f * dpi : 0.f);
-      const float labelY = cardMin.y + (cardH - textBlockH) * 0.5f;
-      dl->AddText(font, labelSize, ImVec2(textX, labelY), isSelected ? kColText : kColDim, GetFinishChoiceLabel(choice).c_str());
-      if (showDesc)
-         DrawWrappedText(dl, font, descSize, ImVec2(textX, labelY + labelSize * 1.28f + 2.f * dpi), isSelected ? IM_COL32(215, 225, 240, 230) : kColFaint, desc, textMaxW);
+      if (descAvailH > descSize && TextSizeWrapped(font, descSize, desc, descMaxW).y > 0.f)
+      {
+         // Clip the description to the card body so long translations never overflow the tile
+         dl->PushClipRect(ImVec2(cardMin.x + padX, descY), ImVec2(cardMax.x - padX, cardMax.y - padY), true);
+         DrawWrappedText(dl, font, descSize, ImVec2(cardMin.x + padX, descY), isSelected ? IM_COL32(215, 225, 240, 230) : kColFaint, desc, descMaxW);
+         dl->PopClipRect();
+      }
       if (clicked)
       {
          m_finishChoice = choice;
@@ -1431,63 +1637,126 @@ void PointOfViewWizardPage::RenderFinishChoices(ImDrawList* dl, ImFont* font, co
    }
 }
 
+void PointOfViewWizardPage::RenderResetChoices(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont)
+{
+   const int count = static_cast<int>(ResetChoice::Count);
+   const int selected = static_cast<int>(m_resetChoice);
+   const float gap = 9.f * dpi;
+   const float cardH = (rect.w - gap * (count - 1)) / count;
+   const float labelSize = std::max(14.f * dpi, baseFont * 1.14f);
+   const float descSize = std::max(11.f * dpi, baseFont * 0.78f);
+   const float iconSize = std::max(22.f * dpi, baseFont * 1.55f);
+
+   for (int i = 0; i < count; ++i)
+   {
+      const ResetChoice choice = static_cast<ResetChoice>(i);
+      const ImVec2 cardMin(rect.x, rect.y + i * (cardH + gap));
+      const ImVec2 cardMax(rect.x + rect.z, cardMin.y + cardH);
+      ImGui::SetCursorScreenPos(cardMin);
+      const bool clicked = ImGui::InvisibleButton(std::format("##povwiz_reset_{}", i).c_str(), ImVec2(rect.z, cardH));
+      const bool hovered = ImGui::IsItemHovered();
+      const bool isSelected = i == selected;
+      const ImU32 bg = isSelected ? kColCardSelected : hovered ? kColCardHover : kColCard;
+      const ImU32 border = isSelected ? kColAccent : hovered ? IM_COL32(255, 255, 255, 80) : kColCardBorder;
+      DrawRoundedCard(dl, cardMin, cardMax, 11.f * dpi, bg, border, isSelected ? 2.2f : 1.f, dpi);
+      if (isSelected)
+         dl->AddRectFilled(ImVec2(cardMin.x, cardMin.y + 8.f * dpi), ImVec2(cardMin.x + 4.f * dpi, cardMax.y - 8.f * dpi), kColAccent, 2.f * dpi);
+
+      const float padX = 16.f * dpi;
+      dl->AddText(font, iconSize, ImVec2(cardMin.x + padX, cardMin.y + (cardH - iconSize * 1.2f) * 0.5f), isSelected ? kColAccentBright : kColDim, GetResetChoiceIcon(choice));
+      const float textX = cardMin.x + padX + iconSize + 12.f * dpi;
+      const float textMaxW = cardMax.x - textX - 42.f * dpi;
+      const string desc = GetResetChoiceDescription(choice);
+      const bool showDesc = cardH > 44.f * dpi;
+      const float descH = showDesc ? TextSizeWrapped(font, descSize, desc, textMaxW).y : 0.f;
+      const float textBlockH = labelSize * 1.28f + (showDesc ? descH + 3.f * dpi : 0.f);
+      const float labelY = cardMin.y + (cardH - textBlockH) * 0.5f;
+      dl->AddText(font, labelSize, ImVec2(textX, labelY), isSelected ? kColText : kColDim, GetResetChoiceLabel(choice).c_str());
+      if (showDesc)
+         DrawWrappedText(dl, font, descSize, ImVec2(textX, labelY + labelSize * 1.28f + 2.f * dpi), isSelected ? IM_COL32(215, 225, 240, 230) : kColFaint, desc, textMaxW);
+      DrawCircleCheck(dl, ImVec2(cardMax.x - 22.f * dpi, cardMin.y + cardH * 0.5f), 10.f * dpi, dpi, isSelected);
+
+      if (clicked)
+      {
+         m_resetChoice = choice;
+         ExecuteResetChoice(choice);
+      }
+   }
+}
+
 void PointOfViewWizardPage::RenderHints(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont)
 {
    const StepId step = CurrentStep();
-   DrawRoundedCard(dl, ImVec2(rect.x, rect.y), ImVec2(rect.x + rect.z, rect.y + rect.w), 12.f * dpi, IM_COL32(6, 8, 13, 190), IM_COL32(255, 255, 255, 24), 1.f, dpi);
+   DrawRoundedCard(dl, ImVec2(rect.x, rect.y), ImVec2(rect.x + rect.z, rect.y + rect.w), 12.f * dpi, IM_COL32(6, 8, 13, 138), IM_COL32(255, 255, 255, 32), 1.f, dpi);
 
    string adjustVerb = "Change";
-   if (step == StepId::Fit || step == StepId::Finish)
-      adjustVerb = "Choose";
-   else if (step == StepId::Rotation)
-      adjustVerb = "Rotate";
-   else
-      adjustVerb = "Adjust";
-
    string selectVerb = "Next";
-   if (step == StepId::Finish)
+   string holdVerb = "Back";
+   if (m_resetMenu)
    {
-      switch (m_finishChoice)
-      {
-      case FinishChoice::Save: selectVerb = "Save & finish"s; break;
-      case FinishChoice::Advanced: selectVerb = "Open advanced"s; break;
-      case FinishChoice::Discard: selectVerb = "Discard & exit"s; break;
-      default: break;
-      }
+      adjustVerb = "Choose";
+      selectVerb = "Confirm";
+      holdVerb = "Back";
    }
-   const bool firstStep = m_step == 0;
-   const string holdVerb = firstStep ? "Cancel"s : "Back"s;
+   else
+   {
+      if (step == StepId::Fit || step == StepId::Finish)
+         adjustVerb = "Choose";
+      else if (step == StepId::Rotation)
+         adjustVerb = "Rotate";
+      else
+         adjustVerb = "Adjust";
 
-   // Physical arcade-button chips: [◀][▶] FLIPPERS / [◉] START / [◉] HOLD START,
+      if (step == StepId::Finish)
+      {
+         switch (m_finishChoice)
+         {
+         case FinishChoice::Save: selectVerb = "Save & finish"s; break;
+         case FinishChoice::Reset: selectVerb = "Open reset"s; break;
+         case FinishChoice::Advanced: selectVerb = "Open advanced"s; break;
+         case FinishChoice::Discard: selectVerb = "Discard & exit"s; break;
+         default: break;
+         }
+      }
+      holdVerb = m_step == 0 ? "Cancel"s : "Back"s;
+   }
+
+   // Physical arcade-button chips: [◀][▶] FLIPPERS / [◉] START / [◉] HOLD START / CTRL,
    // each followed by the action it performs on this step.
    const float chipH = clamp(rect.w * 0.60f, 28.f * dpi, 46.f * dpi);
-   const float chipPadX = clamp(chipH * 0.32f, 8.f * dpi, 14.f * dpi);
+   const float chipPadX = clamp(chipH * 0.30f, 7.f * dpi, 13.f * dpi);
    const float glyphR = chipH * 0.31f;
-   const float glyphGap = 4.f * dpi;
-   const float keySize = clamp(baseFont * 0.66f, 10.f * dpi, 15.f * dpi);
-   const float actionSize = clamp(baseFont * 0.84f, 12.f * dpi, 17.f * dpi);
-   const float tracking = keySize * 0.12f;
-   const float groupGap = clamp(rect.z * 0.045f, 16.f * dpi, 30.f * dpi);
-   const float chipLabelGap = 8.f * dpi;
+   const float glyphGap = 3.f * dpi;
+   const float keySize = clamp(baseFont * 0.62f, 9.f * dpi, 14.f * dpi);
+   const float actionSize = clamp(baseFont * 0.80f, 11.f * dpi, 16.f * dpi);
+   const float tracking = keySize * 0.11f;
+   const float groupGap = clamp(rect.z * 0.028f, 10.f * dpi, 22.f * dpi);
+   const float chipLabelGap = 7.f * dpi;
 
    const string key1 = "FLIPPERS"s;
    const string key2 = "START"s;
    const string key3 = "HOLD START"s;
+   const string key4 = "CTRL"s;
    const float key1TextW = TrackedTextWidth(font, keySize, key1, tracking);
    const float key2TextW = TrackedTextWidth(font, keySize, key2, tracking);
    const float key3TextW = TrackedTextWidth(font, keySize, key3, tracking);
-   const float key1W = chipPadX * 2.f + 4.f * glyphR + glyphGap + 9.f * dpi + key1TextW;
-   const float key2W = chipPadX * 2.f + 2.f * glyphR + 8.f * dpi + key2TextW;
-   const float key3W = chipPadX * 2.f + 2.f * glyphR + 8.f * dpi + key3TextW;
+   const float key4TextW = TrackedTextWidth(font, keySize, key4, tracking);
+   const float key1W = chipPadX * 2.f + 4.f * glyphR + glyphGap + 8.f * dpi + key1TextW;
+   const float key2W = chipPadX * 2.f + 2.f * glyphR + 7.f * dpi + key2TextW;
+   const float key3W = chipPadX * 2.f + 2.f * glyphR + 7.f * dpi + key3TextW;
+   const float key4W = chipPadX * 2.f + 2.f * 5.f * dpi + 2.f * 4.f * dpi + key4TextW;
    const float label1W = TextW(font, actionSize, adjustVerb);
    const float label2W = TextW(font, actionSize, selectVerb);
    const float label3W = TextW(font, actionSize, holdVerb);
+   const string ctrlVerb = "Prev / Next"s;
+   const float label4W = TextW(font, actionSize, ctrlVerb);
    const float group1W = key1W + chipLabelGap + label1W;
    const float group2W = key2W + chipLabelGap + label2W;
    const float group3W = key3W + chipLabelGap + label3W;
-   const float rawTotalW = group1W + group2W + group3W + 2.f * groupGap;
-   const float availableW = rect.z - 20.f * dpi;
-   const float scale = rawTotalW > availableW ? clamp(availableW / rawTotalW, 0.55f, 1.f) : 1.f;
+   const float group4W = key4W + chipLabelGap + label4W;
+   const float rawTotalW = group1W + group2W + group3W + group4W + 3.f * groupGap;
+   const float availableW = rect.z - 16.f * dpi;
+   const float scale = rawTotalW > availableW ? clamp(availableW / rawTotalW, 0.45f, 1.f) : 1.f;
    const float drawChipH = chipH * scale;
    const float drawChipPadX = chipPadX * scale;
    const float drawGlyphR = glyphR * scale;
@@ -1503,8 +1772,8 @@ void PointOfViewWizardPage::RenderHints(ImDrawList* dl, ImFont* font, const ImVe
 
    const auto drawChip = [&](const ImVec2& chipMin, float width, bool hovered)
    {
-      DrawRoundedCard(dl, chipMin, chipMin + ImVec2(width, drawChipH), drawChipH * 0.5f, hovered ? IM_COL32(255, 255, 255, 38) : IM_COL32(255, 255, 255, 18),
-         hovered ? IM_COL32(255, 255, 255, 100) : IM_COL32(255, 255, 255, 62), 1.1f, dpi);
+      DrawRoundedCard(dl, chipMin, chipMin + ImVec2(width, drawChipH), drawChipH * 0.5f, hovered ? IM_COL32(255, 255, 255, 48) : IM_COL32(255, 255, 255, 24),
+         hovered ? IM_COL32(255, 255, 255, 110) : IM_COL32(255, 255, 255, 68), 1.1f, dpi);
    };
 
    // Group 1: both flipper buttons
@@ -1515,7 +1784,7 @@ void PointOfViewWizardPage::RenderHints(ImDrawList* dl, ImFont* font, const ImVe
       const ImVec2 c2(c1.x + 2.f * drawGlyphR + glyphGap * scale, midY);
       DrawFlipperGlyph(dl, c1, drawGlyphR, -1, dpi, m_adjusting && m_adjustDirection < 0);
       DrawFlipperGlyph(dl, c2, drawGlyphR, +1, dpi, m_adjusting && m_adjustDirection > 0);
-      const float keyX = c2.x + drawGlyphR + 9.f * dpi * scale;
+      const float keyX = c2.x + drawGlyphR + 8.f * dpi * scale;
       DrawTrackedText(dl, font, drawKeySize, ImVec2(keyX, midY - drawKeySize * 0.68f), kColText, key1, drawTracking);
       const float labelX = x + key1W * scale + drawChipLabelGap;
       dl->AddText(font, drawActionSize, ImVec2(labelX, midY - drawActionSize * 0.65f), kColDim, adjustVerb.c_str());
@@ -1532,7 +1801,7 @@ void PointOfViewWizardPage::RenderHints(ImDrawList* dl, ImFont* font, const ImVe
       drawChip(chipMin, key2W * scale, hovered || m_selectHeld);
       const ImVec2 c(group2X + drawChipPadX + drawGlyphR, midY);
       DrawSelectGlyph(dl, c, drawGlyphR, dpi, GetSelectHoldProgress(), m_selectHeld || hovered);
-      const float keyX = c.x + drawGlyphR + 8.f * dpi * scale;
+      const float keyX = c.x + drawGlyphR + 7.f * dpi * scale;
       DrawTrackedText(dl, font, drawKeySize, ImVec2(keyX, midY - drawKeySize * 0.68f), kColText, key2, drawTracking);
       const float labelX = group2X + key2W * scale + drawChipLabelGap;
       dl->AddText(font, drawActionSize, ImVec2(labelX, midY - drawActionSize * 0.65f), hovered ? kColAccentBright : kColText, selectVerb.c_str());
@@ -1556,12 +1825,28 @@ void PointOfViewWizardPage::RenderHints(ImDrawList* dl, ImFont* font, const ImVe
       dl->AddCircle(ImVec2(c.x + drawGlyphR * 0.85f, c.y - drawGlyphR * 0.85f), drawGlyphR * 0.42f, kColDim, 16, 1.1f * dpi);
       dl->AddLine(ImVec2(c.x + drawGlyphR * 0.85f, c.y - drawGlyphR * 0.85f), ImVec2(c.x + drawGlyphR * 0.85f, c.y - drawGlyphR * 0.85f - drawGlyphR * 0.22f), kColDim, 1.3f * dpi);
       dl->AddLine(ImVec2(c.x + drawGlyphR * 0.85f, c.y - drawGlyphR * 0.85f), ImVec2(c.x + drawGlyphR * 0.85f + drawGlyphR * 0.16f, c.y - drawGlyphR * 0.85f + drawGlyphR * 0.10f), kColDim, 1.3f * dpi);
-      const float keyX = c.x + drawGlyphR + 8.f * dpi * scale;
+      const float keyX = c.x + drawGlyphR + 7.f * dpi * scale;
       DrawTrackedText(dl, font, drawKeySize, ImVec2(keyX, midY - drawKeySize * 0.68f), kColText, key3, drawTracking);
       const float labelX = group3X + key3W * scale + drawChipLabelGap;
       dl->AddText(font, drawActionSize, ImVec2(labelX, midY - drawActionSize * 0.65f), hovered ? kColAccentBright : kColDim, holdVerb.c_str());
       if (clicked)
          BackStep();
+      x += group3W * scale + drawGroupGap;
+   }
+
+   // Group 4: Ctrl keys as previous / next step (Left Ctrl = previous, Right Ctrl = next)
+   {
+      const ImVec2 chipMin(x, chipY);
+      drawChip(chipMin, key4W * scale, false);
+      const float arrow = 4.f * dpi * scale;
+      const float arrowX = x + drawChipPadX + arrow;
+      dl->AddTriangleFilled(ImVec2(arrowX - arrow, midY), ImVec2(arrowX, midY - arrow * 0.8f), ImVec2(arrowX, midY + arrow * 0.8f), kColDim);
+      const float textX = x + drawChipPadX + 2.f * arrow + 4.f * dpi * scale;
+      DrawTrackedText(dl, font, drawKeySize, ImVec2(textX, midY - drawKeySize * 0.68f), kColText, key4, drawTracking);
+      const float rightArrowX = textX + key4TextW * scale + 4.f * dpi * scale + arrow;
+      dl->AddTriangleFilled(ImVec2(rightArrowX + arrow, midY), ImVec2(rightArrowX, midY - arrow * 0.8f), ImVec2(rightArrowX, midY + arrow * 0.8f), kColDim);
+      const float labelX = x + key4W * scale + drawChipLabelGap;
+      dl->AddText(font, drawActionSize, ImVec2(labelX, midY - drawActionSize * 0.65f), kColDim, ctrlVerb.c_str());
    }
 }
 

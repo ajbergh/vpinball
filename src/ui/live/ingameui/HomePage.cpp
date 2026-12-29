@@ -37,7 +37,7 @@ void HomePage::BuildPage()
    if (m_player->m_vrDevice)
       AddItem(std::make_unique<InGameUIItem>("VR Settings"s, ""s, "settings/vr"s));
    else
-      AddItem(std::make_unique<InGameUIItem>("Point Of View"s, ""s, "settings/pov"s));
+      AddItem(std::make_unique<InGameUIItem>("Point Of View"s, "Quick cabinet view setup for this table."s, "settings/pov_wizard"s));
 
    AddItem(std::make_unique<InGameUIItem>("Generic Options"s, ""s, "table/general"s));
 

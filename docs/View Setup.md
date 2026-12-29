@@ -49,3 +49,13 @@ In 'Manual' mode, the view can be adjusted per table ([F12] > 'Point Of View') w
 The existing implementation does not perform (yet) perspective distortion compensation. Sadly, this may lead to some distortion at the back of the screen.
 
 <sub><sup>[Information applicable to version 10.9.0 Beta]</sup></sub>
+
+## Cabinet Quick View Setup
+
+For cabinet play, the **Point of View** entry in the in-game menu ([F12]) and the **Adjust Point of View** action in the frontend open a guided setup instead of the raw parameter list. It uses only the cabinet controls:
+
+- **Left / right flipper**: adjust the current step or choose an option.
+- **Start / Select**: next step, confirm, or run the selected finish action.
+- **Hold Start / Select**: go back one step, or cancel from the first step.
+
+The flow fits the table to the screen, fine-tunes vertical and horizontal position, zoom and rotation, and then saves a per-table override in the table's `.ini` file. Rotation is applied on save so the setup controls stay upright. **Advanced settings** at the finish step opens the full Point of View page.

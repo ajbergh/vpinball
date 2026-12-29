@@ -462,7 +462,7 @@ Player::Player(PinTable *const table, const PlayMode playMode, LoadProgress &loa
 
    // Open UI if requested (this also disables static prerendering, so must be done before performing it)
    if (playMode == PlayMode::EditPOV)
-      m_liveUI->OpenInGameUI("settings/pov"s);
+      m_liveUI->OpenInGameUI("settings/pov_wizard"s);
    else if ((playMode == PlayMode::LiveEdit || playMode == PlayMode::FullEdit))
    {
       assert(m_renderer->m_stereo3D != STEREO_VR);

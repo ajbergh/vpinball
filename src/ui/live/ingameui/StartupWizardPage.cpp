@@ -11,6 +11,7 @@
 #include "ui/live/ImGuiHelpers.h"
 #include "ui/live/frontend/FrontendUI.h"
 #include "ui/live/ingameui/InGameUI.h"
+#include "MeasurementUnits.h"
 
 namespace VPX::InGameUI
 {
@@ -286,10 +287,10 @@ void StartupWizardPage::ApplyLiveAncillaryChanges()
    }
    m_player->m_renderer->InvalidateLayout();
 }
-void StartupWizardPage::AddFloatSetting(const VPX::Properties::PropertyRegistry::PropId propId, const char* format)
+void StartupWizardPage::AddFloatSetting(const VPX::Properties::PropertyRegistry::PropId propId, const char* format, float displayScale)
 {
    AddItem(std::make_unique<InGameUIItem>(
-      propId, 1.f, format, //
+      propId, displayScale, format, //
       [this, propId]() { return m_model->GetDraft().GetFloat(propId); }, //
       [this, propId](float, float v) { m_model->GetDraft().Set(propId, v, false); }));
 }
@@ -378,16 +379,28 @@ void StartupWizardPage::AddActiveDisplaysStep()
 
 void StartupWizardPage::AddCabinetStep()
 {
+   const bool imperial = Units::IsImperial(m_model->GetDraft());
+   const float cmScale = Units::DisplayScale(imperial);
+   const string cmFmt = Units::FloatFormat(imperial);
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Display units"s));
+   AddItem(CustomEnumItem(
+      EnumPropertyDef(""s, ""s, "Units"s, "Unit used to display lengths in the in-game UI and cabinet setup"s, false, 0, 0, { "Metric (cm)"s, "Imperial (inches)"s }), //
+      [this]() { return m_model->GetDraft().GetPlayer_Units(); }, //
+      [this](int, int v)
+      {
+         m_model->GetDraft().SetPlayer_Units(v, false);
+         RequestRebuild();
+      }));
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Cabinet dimensions"s));
-   AddFloatSetting(Settings::m_propPlayer_ScreenWidth, "%4.1f cm");
-   AddFloatSetting(Settings::m_propPlayer_ScreenHeight, "%4.1f cm");
+   AddFloatSetting(Settings::m_propPlayer_ScreenWidth, cmFmt.c_str(), cmScale);
+   AddFloatSetting(Settings::m_propPlayer_ScreenHeight, cmFmt.c_str(), cmScale);
    AddFloatSetting(Settings::m_propPlayer_ScreenInclination, "%4.2f deg");
-   AddFloatSetting(Settings::m_propPlayer_LockbarWidth, "%4.1f cm");
-   AddFloatSetting(Settings::m_propPlayer_LockbarHeight, "%4.1f cm");
+   AddFloatSetting(Settings::m_propPlayer_LockbarWidth, cmFmt.c_str(), cmScale);
+   AddFloatSetting(Settings::m_propPlayer_LockbarHeight, cmFmt.c_str(), cmScale);
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Player position"s));
-   AddFloatSetting(Settings::m_propPlayer_ScreenPlayerX, "%4.1f cm");
-   AddFloatSetting(Settings::m_propPlayer_ScreenPlayerY, "%4.1f cm");
-   AddFloatSetting(Settings::m_propPlayer_ScreenPlayerZ, "%4.1f cm");
+   AddFloatSetting(Settings::m_propPlayer_ScreenPlayerX, cmFmt.c_str(), cmScale);
+   AddFloatSetting(Settings::m_propPlayer_ScreenPlayerY, cmFmt.c_str(), cmScale);
+   AddFloatSetting(Settings::m_propPlayer_ScreenPlayerZ, cmFmt.c_str(), cmScale);
 }
 
 void StartupWizardPage::AddTableFolderStep()

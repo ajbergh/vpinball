@@ -6,6 +6,7 @@
 #include "core/player.h"
 #include "renderer/Renderer.h"
 #include "ui/live/LiveUI.h"
+#include "MeasurementUnits.h"
 
 namespace VPX::InGameUI
 {
@@ -59,6 +60,23 @@ void CabinetSettingsPage::ResetToDefaults()
 
 void CabinetSettingsPage::BuildPage()
 {
+   const bool imperial = Units::IsImperial(g_settingsService.GetActiveSettings());
+   const float cmScale = Units::DisplayScale(imperial);
+   const string cmFmt = Units::FloatFormat(imperial);
+
+   //////////////////////////////////////////////////////////////////////////////////////////////////
+
+   AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Display units"s));
+   AddItem(std::make_unique<InGameUIItem>( //
+      Settings::m_propPlayer_Units,
+      [this]() { return g_settingsService.GetActiveSettings().GetPlayer_Units(); },
+      [this](int, int v)
+      {
+         g_settingsService.GetActiveSettings().SetPlayer_Units(v, false);
+         g_settingsService.GetAppSettings().Save();
+         RequestRebuild();
+      }));
+
    //////////////////////////////////////////////////////////////////////////////////////////////////
 
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Cabinet dimensions"s));
@@ -67,7 +85,7 @@ void CabinetSettingsPage::BuildPage()
 
    // TODO this property is directly persisted. It does not follow the overall UI design: App/Table/Live state => Implement live state (will also enable table override)
    AddItem(std::make_unique<InGameUIItem>( //
-      Settings::m_propPlayer_ScreenWidth, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_ScreenWidth, cmScale, cmFmt, //
       [this]() { return g_settingsService.GetActiveSettings().GetPlayer_ScreenWidth(); }, //
       [this](float, float v)
       {
@@ -77,7 +95,7 @@ void CabinetSettingsPage::BuildPage()
 
    // TODO this property is directly persisted. It does not follow the overall UI design: App/Table/Live state => Implement live state (will also enable table override)
    AddItem(std::make_unique<InGameUIItem>( //
-      Settings::m_propPlayer_ScreenHeight, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_ScreenHeight, cmScale, cmFmt, //
       [this]() { return g_settingsService.GetActiveSettings().GetPlayer_ScreenHeight(); }, //
       [this](float, float v)
       {
@@ -97,7 +115,7 @@ void CabinetSettingsPage::BuildPage()
 
    // TODO this property is directly persisted. It does not follow the overall UI design: App/Table/Live state => Implement live state (will also enable table override)
    AddItem(std::make_unique<InGameUIItem>( //
-      Settings::m_propPlayer_LockbarWidth, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_LockbarWidth, cmScale, cmFmt, //
       [this]() { return g_settingsService.GetActiveSettings().GetPlayer_LockbarWidth(); }, //
       [this](float, float v)
       {
@@ -107,7 +125,7 @@ void CabinetSettingsPage::BuildPage()
 
    // TODO this property is directly persisted. It does not follow the overall UI design: App/Table/Live state => Implement live state (will also enable table override)
    AddItem(std::make_unique<InGameUIItem>( //
-      Settings::m_propPlayer_LockbarHeight, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_LockbarHeight, cmScale, cmFmt, //
       [this]() { return g_settingsService.GetActiveSettings().GetPlayer_LockbarHeight(); }, //
       [this](float, float v)
       {
@@ -120,7 +138,7 @@ void CabinetSettingsPage::BuildPage()
    AddItem(std::make_unique<InGameUIItem>(InGameUIItem::LabelType::Header, "Player position"s));
 
    AddItem(std::make_unique<InGameUIItem>( //
-      Settings::m_propPlayer_ScreenPlayerX, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_ScreenPlayerX, cmScale, cmFmt, //
       [this]() { return m_playerPos.x; }, //
       [this](float, float v)
       {
@@ -131,7 +149,7 @@ void CabinetSettingsPage::BuildPage()
       }));
 
    AddItem(std::make_unique<InGameUIItem>( //
-      Settings::m_propPlayer_ScreenPlayerY, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_ScreenPlayerY, cmScale, cmFmt, //
       [this]() { return m_playerPos.y; }, //
       [this](float, float v)
       {
@@ -142,7 +160,7 @@ void CabinetSettingsPage::BuildPage()
       }));
 
    AddItem(std::make_unique<InGameUIItem>( //
-      Settings::m_propPlayer_ScreenPlayerZ, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_ScreenPlayerZ, cmScale, cmFmt, //
       [this]() { return m_playerPos.z; }, //
       [this](float, float v)
       {

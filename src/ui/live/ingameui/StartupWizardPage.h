@@ -57,7 +57,7 @@ private:
    void AddOutputSettingsStep(VPXWindowId output);
    void AddCabinetStep();
    void AddTableFolderStep();
-   void AddFloatSetting(const VPX::Properties::PropertyRegistry::PropId propId, const char* format);
+   void AddFloatSetting(const VPX::Properties::PropertyRegistry::PropId propId, const char* format, float displayScale = 1.f);
    void ApplyLiveAncillaryChanges();
    void CloseOrBack();
    void RenderDisplayPreview(const ImVec4& rect) const;

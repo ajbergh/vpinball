@@ -45,7 +45,12 @@ public:
 private:
    enum class StepId
    {
+      WindowRecommend,
+      ViewMode,
+      Units,
+      ScreenSize,
       Fit,
+      FitPos,
       Horizontal,
       Vertical,
       ScaleX,
@@ -55,6 +60,15 @@ private:
       LookAt,
       FOV,
       Layback,
+      CameraX,
+      CameraY,
+      CameraZ,
+      WindowTop,
+      WindowBottom,
+      PlayerX,
+      PlayerY,
+      PlayerZ,
+      LockScale,
       Finish
    };
 
@@ -62,6 +76,7 @@ private:
    {
       Save,
       Reset,
+      AdvancedControls,
       Advanced,
       Discard,
       Count
@@ -80,6 +95,8 @@ private:
    void OnViewChanged();
    bool IsStandalonePovEdit() const;
    ViewSetup BuildDefaultViewSetup() const;
+   bool ShouldRecommendWindow() const;
+   void SwitchToWindow();
    void RebuildSteps();
    StepId CurrentStep() const;
    void GoToStep(int step);
@@ -93,6 +110,27 @@ private:
    void SaveAndClose();
    void DiscardAndClose();
    void CloseAfterFinish();
+
+   bool IsImperial() const;
+   string UnitName() const;
+   bool IsChoiceStep(StepId step) const;
+   int GetChoiceCount(StepId step) const;
+   int GetChoiceValue(StepId step) const;
+   void SetChoiceValue(StepId step, int value);
+   bool IsChoiceDisabled(StepId step, int index) const;
+   string GetChoiceLabel(StepId step, int index) const;
+   string GetChoiceDescription(StepId step, int index) const;
+   const char* GetChoiceIcon(StepId step, int index) const;
+
+   // Screen/cabinet-global helpers
+   void RefreshFitEditable();
+   void SyncWindowViewFromGlobals();
+   void UpdateWindowAfterGlobalChange();
+   void CommitGlobalChanges();
+   void RestoreInitialGlobals();
+   float GetScreenWidthCm() const;
+   float GetScreenHeightCm() const;
+   float GetScreenDiagonalDisplay() const;
 
    string GetStepTitle(StepId step) const;
    string GetStepDescription(StepId step) const;
@@ -113,13 +151,6 @@ private:
    float GetZoomDisplayScale() const;
    vector<std::pair<string, string>> GetSummaryRows() const;
 
-   int GetFitChoiceCount() const { return 3; }
-   int GetFitChoice() const { return m_autoFitMode; }
-   string GetFitChoiceLabel(int choice) const;
-   string GetFitChoiceDescription(int choice) const;
-   const char* GetFitChoiceIcon(int choice) const;
-   void SetFitChoice(int choice);
-
    string GetFinishChoiceLabel(FinishChoice choice) const;
    string GetFinishChoiceDescription(FinishChoice choice) const;
    const char* GetFinishChoiceIcon(FinishChoice choice) const;
@@ -134,7 +165,7 @@ private:
    void RenderHeader(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
    void RenderDeck(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
    void RenderHints(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
-   void RenderFitChoices(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
+   void RenderChoices(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont, StepId step);
    void RenderFloatControl(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont, StepId step);
    void RenderRotationControl(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
    void RenderFinishChoices(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont);
@@ -155,6 +186,23 @@ private:
    float m_pendingRotation = 0.f;
    bool m_dirty = false;
    bool m_fitEditable = true;
+   bool m_advancedMode = false;
+   bool m_lockScale = true;
+   bool m_windowRecommendHandled = false;
+   int m_windowRecommendChoice = 0;
+
+   // Global cabinet settings edited by the wizard advanced/screen steps. These are
+   // staged in the active settings (so previews update live) and restored on discard.
+   float m_initialScreenWidth = 95.89f;
+   float m_initialScreenHeight = 53.94f;
+   vec3 m_initialPlayerPos = vec3(0.f, -10.f, 70.f);
+   bool m_globalDirty = false;
+
+   // Detected playfield display, cached when the page opens.
+   int m_displayPixelW = 0;
+   int m_displayPixelH = 0;
+   float m_displayAspect = 16.f / 9.f;
+   bool m_displayValid = false;
 
    vector<StepId> m_steps;
    int m_step = 0;

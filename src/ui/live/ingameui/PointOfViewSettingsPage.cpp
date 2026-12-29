@@ -8,6 +8,7 @@
 #include "parts/pintable.h"
 #include "renderer/Renderer.h"
 #include "ui/live/LiveUI.h"
+#include "MeasurementUnits.h"
 
 #include <regex>
 
@@ -185,6 +186,10 @@ void PointOfViewSettingsPage::BuildPage()
 {
    assert(m_opened);
    const PinTable* table = m_player->m_ptable;
+   const bool imperial = Units::IsImperial(g_settingsService.GetActiveSettings());
+   const float cmScale = Units::DisplayScale(imperial);
+   const float vpuToDisplayScale = VPUTOCM(1.f) * cmScale;
+   const string cmFmt = Units::FloatFormat(imperial);
 
    ViewSetupID vsId = table->GetViewMode();
    const ViewSetup& viewSetup = table->GetViewSetup();
@@ -287,7 +292,7 @@ void PointOfViewSettingsPage::BuildPage()
       });
 
    auto playerX = std::make_unique<InGameUIItem>(
-      Settings::m_propPlayer_ScreenPlayerX, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_ScreenPlayerX, cmScale, cmFmt, //
       [this]() { return m_playerPos.x; },
       [this](float, float v)
       {
@@ -300,7 +305,7 @@ void PointOfViewSettingsPage::BuildPage()
    playerX->m_excludeFromDefault = true;
 
    auto playerY = std::make_unique<InGameUIItem>(
-      Settings::m_propPlayer_ScreenPlayerY, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_ScreenPlayerY, cmScale, cmFmt, //
       [this]() { return m_playerPos.y; },
       [this](float, float v)
       {
@@ -313,7 +318,7 @@ void PointOfViewSettingsPage::BuildPage()
    playerY->m_excludeFromDefault = true;
 
    auto playerZ = std::make_unique<InGameUIItem>(
-      Settings::m_propPlayer_ScreenPlayerZ, 1.f, "%4.1f cm"s, //
+      Settings::m_propPlayer_ScreenPlayerZ, cmScale, cmFmt, //
       [this]() { return m_playerPos.z; },
       [this](float, float v)
       {
@@ -326,7 +331,7 @@ void PointOfViewSettingsPage::BuildPage()
    playerZ->m_excludeFromDefault = true;
 
    auto viewX = std::make_unique<InGameUIItem>(
-      SelectProp(Settings::m_propTableOverride_ViewDTPlayerX, Settings::m_propTableOverride_ViewFSSPlayerX, Settings::m_propTableOverride_ViewCabPlayerX), VPUTOCM(1.f), "%4.1f cm"s, //
+      SelectProp(Settings::m_propTableOverride_ViewDTPlayerX, Settings::m_propTableOverride_ViewFSSPlayerX, Settings::m_propTableOverride_ViewCabPlayerX), vpuToDisplayScale, cmFmt, //
       [this]() { return GetCurrentViewSetup().mViewX; },
       [this](float, float v)
       {
@@ -336,7 +341,7 @@ void PointOfViewSettingsPage::BuildPage()
       });
 
    auto viewY = std::make_unique<InGameUIItem>(
-      SelectProp(Settings::m_propTableOverride_ViewDTPlayerY, Settings::m_propTableOverride_ViewFSSPlayerY, Settings::m_propTableOverride_ViewCabPlayerY), VPUTOCM(1.f), "%4.1f cm"s, //
+      SelectProp(Settings::m_propTableOverride_ViewDTPlayerY, Settings::m_propTableOverride_ViewFSSPlayerY, Settings::m_propTableOverride_ViewCabPlayerY), vpuToDisplayScale, cmFmt, //
       [this]() { return GetCurrentViewSetup().mViewY; },
       [this](float, float v)
       {
@@ -346,7 +351,7 @@ void PointOfViewSettingsPage::BuildPage()
       });
 
    auto viewZ = std::make_unique<InGameUIItem>(
-      SelectProp(Settings::m_propTableOverride_ViewDTPlayerZ, Settings::m_propTableOverride_ViewFSSPlayerZ, Settings::m_propTableOverride_ViewCabPlayerZ), VPUTOCM(1.f), "%4.1f cm"s, //
+      SelectProp(Settings::m_propTableOverride_ViewDTPlayerZ, Settings::m_propTableOverride_ViewFSSPlayerZ, Settings::m_propTableOverride_ViewCabPlayerZ), vpuToDisplayScale, cmFmt, //
       [this]() { return GetCurrentViewSetup().mViewZ; },
       [this](float, float v)
       {
@@ -356,7 +361,7 @@ void PointOfViewSettingsPage::BuildPage()
       });
 
    auto hOfs = std::make_unique<InGameUIItem>(
-      SelectProp(Settings::m_propTableOverride_ViewDTHOfs, Settings::m_propTableOverride_ViewFSSHOfs, Settings::m_propTableOverride_ViewCabHOfs), 1.f, "%4.1f cm"s, //
+      SelectProp(Settings::m_propTableOverride_ViewDTHOfs, Settings::m_propTableOverride_ViewFSSHOfs, Settings::m_propTableOverride_ViewCabHOfs), cmScale, cmFmt, //
       [this]() { return GetCurrentViewSetup().mViewHOfs; },
       [this](float, float v)
       {
@@ -366,7 +371,7 @@ void PointOfViewSettingsPage::BuildPage()
       });
 
    auto vOfs = std::make_unique<InGameUIItem>(
-      SelectProp(Settings::m_propTableOverride_ViewDTVOfs, Settings::m_propTableOverride_ViewFSSVOfs, Settings::m_propTableOverride_ViewCabVOfs), 1.f, "%4.1f cm"s, //
+      SelectProp(Settings::m_propTableOverride_ViewDTVOfs, Settings::m_propTableOverride_ViewFSSVOfs, Settings::m_propTableOverride_ViewCabVOfs), cmScale, cmFmt, //
       [this]() { return GetCurrentViewSetup().mViewVOfs; },
       [this](float, float v)
       {
@@ -376,7 +381,7 @@ void PointOfViewSettingsPage::BuildPage()
       });
 
    auto wndTopZ = std::make_unique<InGameUIItem>(
-      SelectProp(Settings::m_propTableOverride_ViewDTWindowTop, Settings::m_propTableOverride_ViewFSSWindowTop, Settings::m_propTableOverride_ViewCabWindowTop), VPUTOCM(1.f), "%4.1f cm"s, //
+      SelectProp(Settings::m_propTableOverride_ViewDTWindowTop, Settings::m_propTableOverride_ViewFSSWindowTop, Settings::m_propTableOverride_ViewCabWindowTop), vpuToDisplayScale, cmFmt, //
       [this]() { return GetCurrentViewSetup().mWindowTopZOfs; },
       [this](float, float v)
       {
@@ -388,7 +393,7 @@ void PointOfViewSettingsPage::BuildPage()
       });
 
    auto wndBotZ = std::make_unique<InGameUIItem>(
-      SelectProp(Settings::m_propTableOverride_ViewDTWindowBot, Settings::m_propTableOverride_ViewFSSWindowBot, Settings::m_propTableOverride_ViewCabWindowBot), VPUTOCM(1.f), "%4.1f cm"s, //
+      SelectProp(Settings::m_propTableOverride_ViewDTWindowBot, Settings::m_propTableOverride_ViewFSSWindowBot, Settings::m_propTableOverride_ViewCabWindowBot), vpuToDisplayScale, cmFmt, //
       [this]() { return GetCurrentViewSetup().mWindowBottomZOfs; },
       [this](float, float v)
       {

@@ -6,13 +6,17 @@
 #include "core/player.h"
 #include "core/Settings.h"
 #include "core/SettingsService.h"
+#include "renderer/Window.h"
 #include "parts/pintable.h"
 #include "renderer/Renderer.h"
 #include "ui/live/IconsLucide.h"
 #include "ui/live/LiveUI.h"
 #include "ui/live/ingameui/InGameUI.h"
+#include "MeasurementUnits.h"
 
 #include "imgui/imgui_internal.h"
+
+#include <numeric>
 
 namespace VPX::InGameUI
 {
@@ -172,7 +176,57 @@ void PointOfViewWizardPage::Open(bool isBackwardAnimation)
    m_defaultAutoFitPos = appSettings.GetPlayer_CabinetAutofitPos();
    m_autoFitMode = m_initialAutoFitMode;
    m_autoFitPos = m_initialAutoFitPos;
-   m_fitEditable = m_viewSetupId == ViewSetupID::Cabinet && settings.GetPlayer_ScreenWidth() > 1.f && settings.GetPlayer_ScreenHeight() > 1.f;
+
+   m_initialScreenWidth = appSettings.GetPlayer_ScreenWidth();
+   m_initialScreenHeight = appSettings.GetPlayer_ScreenHeight();
+   m_initialPlayerPos = vec3(appSettings.GetPlayer_ScreenPlayerX(), appSettings.GetPlayer_ScreenPlayerY(), appSettings.GetPlayer_ScreenPlayerZ());
+   m_globalDirty = false;
+
+   // Detect the playfield display resolution/aspect so the screen setup step can
+   // compute physical width/height from a diagonal and warn on aspect mismatch.
+   m_displayPixelW = 0;
+   m_displayPixelH = 0;
+   m_displayAspect = 16.f / 9.f;
+   m_displayValid = false;
+   const vector<VPX::Window::DisplayConfig> displays = VPX::Window::GetDisplays();
+   if (!displays.empty())
+   {
+      const string& selected = appSettings.GetWindow_Display(VPXWindowId::VPXWINDOW_Playfield);
+      const VPX::Window::DisplayConfig* chosen = nullptr;
+      for (const auto& display : displays)
+      {
+         if (chosen == nullptr && display.isPrimary)
+            chosen = &display;
+         if (!selected.empty() && display.displayId == selected)
+         {
+            chosen = &display;
+            break;
+         }
+      }
+      if (chosen == nullptr)
+         chosen = &displays.front();
+      const int width = chosen->videomode.GetPixelWidth();
+      const int height = chosen->videomode.GetPixelHeight();
+      if (width > 0 && height > 0)
+      {
+         m_displayPixelW = width;
+         m_displayPixelH = height;
+         m_displayAspect = static_cast<float>(std::max(width, height)) / static_cast<float>(std::min(width, height));
+         m_displayValid = true;
+      }
+   }
+   if (!m_displayValid && m_player->m_renderer != nullptr)
+   {
+      const float aspect = m_player->m_renderer->GetDisplayAspectRatio();
+      if (aspect > 0.f && std::isfinite(aspect))
+         m_displayAspect = aspect >= 1.f ? aspect : 1.f / aspect;
+   }
+
+   RefreshFitEditable();
+   m_advancedMode = false;
+   m_lockScale = true;
+   m_windowRecommendHandled = false;
+   m_windowRecommendChoice = 0;
    m_dirty = false;
    m_finishChoice = FinishChoice::Save;
    m_resetMenu = false;
@@ -214,6 +268,102 @@ bool PointOfViewWizardPage::IsStandalonePovEdit() const
    return m_player->m_playMode == Player::PlayMode::EditPOV && m_player->m_ptable->m_liveBaseTable == nullptr && !m_player->HasFrontendSession();
 }
 
+bool PointOfViewWizardPage::IsImperial() const { return Units::IsImperial(GetTableSettings()); }
+
+string PointOfViewWizardPage::UnitName() const { return Units::UnitName(IsImperial()); }
+
+bool PointOfViewWizardPage::ShouldRecommendWindow() const
+{
+   if (m_viewSetupId != ViewSetupID::Cabinet || GetViewSetup().mMode == ViewLayoutMode::Window)
+      return false;
+   // If the table already has an explicit view mode override, respect the user's choice.
+   return !GetTableSettings().IsDefined(Settings::m_propTableOverride_ViewCabMode);
+}
+
+void PointOfViewWizardPage::RefreshFitEditable()
+{
+   const Settings& settings = GetTableSettings();
+   m_fitEditable = m_viewSetupId == ViewSetupID::Cabinet && settings.GetPlayer_ScreenWidth() > 1.f && settings.GetPlayer_ScreenHeight() > 1.f;
+}
+
+float PointOfViewWizardPage::GetScreenWidthCm() const { return GetTableSettings().GetPlayer_ScreenWidth(); }
+
+float PointOfViewWizardPage::GetScreenHeightCm() const { return GetTableSettings().GetPlayer_ScreenHeight(); }
+
+float PointOfViewWizardPage::GetScreenDiagonalDisplay() const
+{
+   const float width = std::max(1.f, GetScreenWidthCm());
+   const float height = std::max(1.f, GetScreenHeightCm());
+   return Units::CmToDisplay(std::sqrt(width * width + height * height), IsImperial());
+}
+
+void PointOfViewWizardPage::SyncWindowViewFromGlobals()
+{
+   ViewSetup& vs = GetViewSetup();
+   if (vs.mMode != ViewLayoutMode::Window)
+      return;
+   const Settings& settings = GetTableSettings();
+   const vec3 playerPos(settings.GetPlayer_ScreenPlayerX(), settings.GetPlayer_ScreenPlayerY(), settings.GetPlayer_ScreenPlayerZ());
+   vs.SetViewPosFromPlayerPosition(m_player->m_ptable, playerPos, settings.GetPlayer_ScreenInclination());
+}
+
+void PointOfViewWizardPage::UpdateWindowAfterGlobalChange()
+{
+   RefreshFitEditable();
+   if (GetViewSetup().mMode == ViewLayoutMode::Window)
+   {
+      if (m_viewSetupId == ViewSetupID::Cabinet && m_autoFitMode > 0 && m_fitEditable)
+         m_player->PerformAutoFit(m_autoFitMode, m_autoFitPos);
+      else
+         SyncWindowViewFromGlobals();
+   }
+   OnViewChanged();
+}
+
+void PointOfViewWizardPage::CommitGlobalChanges()
+{
+   if (m_globalDirty)
+   {
+      g_settingsService.GetAppSettings().Save();
+      m_globalDirty = false;
+   }
+}
+
+void PointOfViewWizardPage::RestoreInitialGlobals()
+{
+   if (!m_globalDirty)
+      return;
+   Settings& active = g_settingsService.GetActiveSettings();
+   active.SetPlayer_ScreenWidth(m_initialScreenWidth, false);
+   active.SetPlayer_ScreenHeight(m_initialScreenHeight, false);
+   active.SetPlayer_ScreenPlayerX(m_initialPlayerPos.x, false);
+   active.SetPlayer_ScreenPlayerY(m_initialPlayerPos.y, false);
+   active.SetPlayer_ScreenPlayerZ(m_initialPlayerPos.z, false);
+   m_globalDirty = false;
+   RefreshFitEditable();
+}
+
+void PointOfViewWizardPage::SwitchToWindow()
+{
+   ViewSetup& vs = GetViewSetup();
+   vs.mMode = ViewLayoutMode::Window;
+   m_windowRecommendHandled = true;
+   m_pendingRotation = vs.mViewportRotation;
+   RefreshFitEditable();
+   if (m_viewSetupId == ViewSetupID::Cabinet && m_fitEditable)
+   {
+      m_autoFitMode = 1; // Fit Table is the safe recommended default for cabinets
+      m_autoFitPos = clamp(m_autoFitPos, 0.f, 0.2f);
+      m_player->PerformAutoFit(m_autoFitMode, m_autoFitPos);
+   }
+   else
+      SyncWindowViewFromGlobals();
+   m_dirty = true;
+   OnViewChanged();
+   RebuildSteps();
+   RequestRebuild();
+}
+
 ViewSetup PointOfViewWizardPage::BuildDefaultViewSetup() const
 {
    using VPX::Properties::PropertyRegistry;
@@ -248,19 +398,85 @@ ViewSetup PointOfViewWizardPage::BuildDefaultViewSetup() const
 void PointOfViewWizardPage::RebuildSteps()
 {
    m_steps.clear();
-   switch (GetViewSetup().mMode)
+   const ViewSetup& vs = GetViewSetup();
+   const bool isCabinet = m_viewSetupId == ViewSetupID::Cabinet;
+   const bool advanced = m_advancedMode;
+
+   if (!advanced && isCabinet && !m_windowRecommendHandled && ShouldRecommendWindow())
+      m_steps.push_back(StepId::WindowRecommend);
+   if (advanced)
+      m_steps.push_back(StepId::ViewMode);
+
+   switch (vs.mMode)
    {
    case ViewLayoutMode::Window:
-      if (m_viewSetupId == ViewSetupID::Cabinet)
-         m_steps = { StepId::Fit, StepId::Horizontal, StepId::Vertical, StepId::ScaleX, StepId::ScaleY, StepId::ScaleZ, StepId::Rotation, StepId::Finish };
-      else
-         m_steps = { StepId::Horizontal, StepId::Vertical, StepId::ScaleX, StepId::ScaleY, StepId::ScaleZ, StepId::Rotation, StepId::Finish };
+      if (isCabinet)
+      {
+         m_steps.push_back(StepId::Units);
+         m_steps.push_back(StepId::ScreenSize);
+         m_steps.push_back(StepId::Fit);
+         if (m_autoFitMode > 0)
+            m_steps.push_back(StepId::FitPos);
+      }
+      m_steps.push_back(StepId::Horizontal);
+      m_steps.push_back(StepId::Vertical);
+      if (advanced)
+         m_steps.push_back(StepId::LockScale);
+      m_steps.push_back(StepId::ScaleX);
+      m_steps.push_back(StepId::ScaleY);
+      m_steps.push_back(StepId::ScaleZ);
+      m_steps.push_back(StepId::Rotation);
+      if (advanced && m_autoFitMode == 0)
+      {
+         m_steps.push_back(StepId::WindowTop);
+         m_steps.push_back(StepId::WindowBottom);
+         if (isCabinet)
+         {
+            m_steps.push_back(StepId::PlayerX);
+            m_steps.push_back(StepId::PlayerY);
+            m_steps.push_back(StepId::PlayerZ);
+         }
+      }
       break;
+
    case ViewLayoutMode::Camera:
-      m_steps = { StepId::LookAt, StepId::FOV, StepId::Horizontal, StepId::Vertical, StepId::ScaleX, StepId::ScaleY, StepId::ScaleZ, StepId::Rotation, StepId::Finish };
+      m_steps.push_back(StepId::LookAt);
+      m_steps.push_back(StepId::FOV);
+      m_steps.push_back(StepId::Horizontal);
+      m_steps.push_back(StepId::Vertical);
+      if (advanced)
+         m_steps.push_back(StepId::LockScale);
+      m_steps.push_back(StepId::ScaleX);
+      m_steps.push_back(StepId::ScaleY);
+      m_steps.push_back(StepId::ScaleZ);
+      if (advanced)
+      {
+         m_steps.push_back(StepId::CameraX);
+         m_steps.push_back(StepId::CameraY);
+         m_steps.push_back(StepId::CameraZ);
+      }
+      m_steps.push_back(StepId::Rotation);
       break;
-   case ViewLayoutMode::Legacy: m_steps = { StepId::LookAt, StepId::FOV, StepId::Layback, StepId::ScaleX, StepId::ScaleY, StepId::ScaleZ, StepId::Rotation, StepId::Finish }; break;
+
+   case ViewLayoutMode::Legacy:
+      m_steps.push_back(StepId::LookAt);
+      m_steps.push_back(StepId::FOV);
+      m_steps.push_back(StepId::Layback);
+      if (advanced)
+         m_steps.push_back(StepId::LockScale);
+      m_steps.push_back(StepId::ScaleX);
+      m_steps.push_back(StepId::ScaleY);
+      m_steps.push_back(StepId::ScaleZ);
+      if (advanced)
+      {
+         m_steps.push_back(StepId::CameraX);
+         m_steps.push_back(StepId::CameraY);
+         m_steps.push_back(StepId::CameraZ);
+      }
+      m_steps.push_back(StepId::Rotation);
+      break;
    }
+   m_steps.push_back(StepId::Finish);
 }
 
 PointOfViewWizardPage::StepId PointOfViewWizardPage::CurrentStep() const
@@ -275,7 +491,12 @@ string PointOfViewWizardPage::GetStepTitle(StepId step) const
    const bool isLegacy = GetViewSetup().mMode == ViewLayoutMode::Legacy;
    switch (step)
    {
+   case StepId::WindowRecommend: return "Use Window mode?"s;
+   case StepId::ViewMode: return "View mode"s;
+   case StepId::Units: return "Display units"s;
+   case StepId::ScreenSize: return "Screen Size"s;
    case StepId::Fit: return "Auto-fit"s;
+   case StepId::FitPos: return "Flipper Position"s;
    case StepId::Horizontal: return "Horizontal Offset"s;
    case StepId::Vertical: return "Vertical Offset"s;
    case StepId::ScaleX: return "Table X Scale"s;
@@ -285,6 +506,15 @@ string PointOfViewWizardPage::GetStepTitle(StepId step) const
    case StepId::LookAt: return isLegacy ? "Inclination"s : "Look at"s;
    case StepId::FOV: return "Field Of View"s;
    case StepId::Layback: return "Layback"s;
+   case StepId::CameraX: return "Camera X"s;
+   case StepId::CameraY: return "Camera Y"s;
+   case StepId::CameraZ: return "Camera Z"s;
+   case StepId::WindowTop: return "Window Top Z"s;
+   case StepId::WindowBottom: return "Window Bottom Z"s;
+   case StepId::PlayerX: return "Player X"s;
+   case StepId::PlayerY: return "Player Y"s;
+   case StepId::PlayerZ: return "Player Z"s;
+   case StepId::LockScale: return "Scale Lock"s;
    case StepId::Finish: return "Save your view"s;
    }
    return ""s;
@@ -292,25 +522,68 @@ string PointOfViewWizardPage::GetStepTitle(StepId step) const
 
 string PointOfViewWizardPage::GetStepDescription(StepId step) const
 {
+   const bool imperial = IsImperial();
+   const ViewSetup& vs = GetViewSetup();
    switch (step)
    {
+   case StepId::WindowRecommend:
+   {
+      const string mode = vs.mMode == ViewLayoutMode::Legacy ? "Legacy"s : "Camera"s;
+      return std::format("This table uses the {} view mode. Window projection is designed for cabinet playfields and models the table behind the physical screen. Switch to Window with Fit Table (recommended) or keep the current view.", mode);
+   }
+   case StepId::ViewMode:
+      return "Choose how the view is computed. Window is recommended for cabinets; Camera is the classic desktop perspective; Legacy keeps old table POVs working."s;
+   case StepId::Units:
+      return "Choose the length unit used across cabinet setup and Point of View pages. Saved globally for all tables."s;
+   case StepId::ScreenSize:
+   {
+      const Settings& settings = GetTableSettings();
+      const float width = settings.GetPlayer_ScreenWidth();
+      const float height = settings.GetPlayer_ScreenHeight();
+      string desc = "Physical active screen size, measured diagonally."s;
+      if (m_displayValid)
+      {
+         const int g = std::gcd(m_displayPixelW, m_displayPixelH);
+         desc += std::format(" Detected display: {}x{} ({}:{}).", m_displayPixelW, m_displayPixelH, m_displayPixelW / std::max(1, g), m_displayPixelH / std::max(1, g));
+      }
+      desc += std::format(" Current: {} x {}.", Units::FormatCm(width, imperial), Units::FormatCm(height, imperial));
+      if (m_displayValid && width > 1.f && height > 1.f)
+      {
+         const float screenAspect = std::max(width, height) / std::min(width, height);
+         if (std::fabs(screenAspect - m_displayAspect) > 0.03f * m_displayAspect)
+            desc += " Aspect differs from display."s;
+      }
+      desc += " Applies to all tables."s;
+      return desc;
+   }
    case StepId::Fit:
-      return m_fitEditable ? "Choose Cabinet Auto-fit mode. Pick Manual to fine-tune the table with the offsets and scales."s
-                           : "Set the cabinet screen size in Cabinet Settings first, then come back here to auto-fit the table."s;
-   case StepId::Horizontal: return "Horizontal Offset: shifts the rendered view left or right, in centimeters."s;
-   case StepId::Vertical: return "Vertical Offset: shifts the rendered view up or down, in centimeters."s;
+      return m_fitEditable ? "Choose Cabinet Auto-fit mode. Fit Table keeps proportions (recommended); Fit Screen stretches to fill; Manual keeps the current view for fine-tuning."s
+                           : "Set the cabinet screen size first (Screen Size step or Cabinet Settings), then auto-fit the table."s;
+   case StepId::FitPos:
+      return "Lower flipper position: where the bottom of the flipper bats sits on screen for the selected auto-fit mode (0% bottom, 20% high)."s;
+   case StepId::Horizontal: return std::format("Horizontal Offset: shifts the rendered view left or right, in {}.", UnitName());
+   case StepId::Vertical: return std::format("Vertical Offset: shifts the rendered view up or down, in {}.", UnitName());
    case StepId::ScaleX: return "Table X Scale: stretches the scene along the playfield width axis."s;
    case StepId::ScaleY: return "Table Y Scale: stretches the scene along the playfield height axis."s;
    case StepId::ScaleZ:
-      return GetViewSetup().mMode == ViewLayoutMode::Window ? "Table Z Scale: adjusts depth scaling. Window view keeps Y and Z scales linked."s
-                                                            : "Table Z Scale: stretches the scene along the vertical axis."s;
+      return vs.mMode == ViewLayoutMode::Window ? "Table Z Scale: adjusts depth scaling. Window view keeps Y and Z scales linked."s
+                                                : "Table Z Scale: stretches the scene along the vertical axis."s;
    case StepId::Rotation: return "Viewport Rotation: turns the rendered view in quarter turns. Applied on save so these controls stay upright."s;
    case StepId::LookAt:
-      return GetViewSetup().mMode == ViewLayoutMode::Legacy ? "Inclination: tilt of the camera view, in degrees."s
-                                                            : "Look at: point of the playfield the camera is aimed at, in percent."s;
+      return vs.mMode == ViewLayoutMode::Legacy ? "Inclination: tilt of the camera view, in degrees."s
+                                                : "Look at: point of the playfield the camera is aimed at, in percent."s;
    case StepId::FOV: return "Field Of View: widens or narrows the vertical perspective, in degrees."s;
    case StepId::Layback: return "Layback: fake visual stretch giving more depth (Legacy mode only)."s;
-   case StepId::Finish: return "Review your changes. Save them for this table, reset them, open advanced settings, or discard and exit."s;
+   case StepId::CameraX: return "Camera X: viewpoint offset across the playfield width from the bottom center."s;
+   case StepId::CameraY: return "Camera Y: viewpoint height offset from the bottom center of the playfield."s;
+   case StepId::CameraZ: return "Camera Z: viewpoint vertical offset (distance above the bottom of the table)."s;
+   case StepId::WindowTop: return "Window Top Z: height of the screen/window above the top of the playfield (Window mode only)."s;
+   case StepId::WindowBottom: return "Window Bottom Z: height of the screen/window above the bottom of the playfield (Window mode only)."s;
+   case StepId::PlayerX: return std::format("Global player X position: left/right from the bottom center of the screen, in {}. Applies to all tables.", UnitName());
+   case StepId::PlayerY: return std::format("Global player Y position: distance from the screen toward the player, in {}. Applies to all tables.", UnitName());
+   case StepId::PlayerZ: return std::format("Global player Z position: eye height above the floor, in {}. Applies to all tables.", UnitName());
+   case StepId::LockScale: return "When locked, changing one scale changes all axes equally. Window mode always keeps Y and Z linked."s;
+   case StepId::Finish: return "Review your changes. Save them for this table, reset them, toggle advanced controls, open the full POV page, or discard and exit."s;
    }
    return ""s;
 }
@@ -319,7 +592,12 @@ const char* PointOfViewWizardPage::GetStepIcon(StepId step) const
 {
    switch (step)
    {
+   case StepId::WindowRecommend: return ICON_LC_MONITOR;
+   case StepId::ViewMode: return ICON_LC_EYE;
+   case StepId::Units: return ICON_LC_RULER;
+   case StepId::ScreenSize: return ICON_LC_MONITOR;
    case StepId::Fit: return ICON_LC_SCALE_3D;
+   case StepId::FitPos: return ICON_LC_MOVE_VERTICAL;
    case StepId::Vertical: return ICON_LC_MOVE_VERTICAL;
    case StepId::Horizontal: return ICON_LC_MOVE_HORIZONTAL;
    case StepId::ScaleX: return ICON_LC_RECTANGLE_HORIZONTAL;
@@ -329,15 +607,202 @@ const char* PointOfViewWizardPage::GetStepIcon(StepId step) const
    case StepId::LookAt: return ICON_LC_EYE;
    case StepId::FOV: return ICON_LC_LENS;
    case StepId::Layback: return ICON_LC_ROTATE_3D;
+   case StepId::CameraX: return ICON_LC_MOVE_HORIZONTAL;
+   case StepId::CameraY: return ICON_LC_MOVE_VERTICAL;
+   case StepId::CameraZ: return ICON_LC_MOVE_3D;
+   case StepId::WindowTop: return ICON_LC_ARROW_UP_FROM_LINE;
+   case StepId::WindowBottom: return ICON_LC_ARROW_DOWN_FROM_LINE;
+   case StepId::PlayerX:
+   case StepId::PlayerY:
+   case StepId::PlayerZ: return ICON_LC_MOVE_3D;
+   case StepId::LockScale: return ICON_LC_LOCK;
    case StepId::Finish: return ICON_LC_SAVE;
    }
    return ICON_LC_SLIDERS_HORIZONTAL;
+}
+
+bool PointOfViewWizardPage::IsChoiceStep(StepId step) const
+{
+   return step == StepId::WindowRecommend || step == StepId::ViewMode || step == StepId::Units || step == StepId::Fit || step == StepId::LockScale;
+}
+
+int PointOfViewWizardPage::GetChoiceCount(StepId step) const
+{
+   switch (step)
+   {
+   case StepId::WindowRecommend: return 2;
+   case StepId::ViewMode: return 3;
+   case StepId::Units: return 2;
+   case StepId::Fit: return 3;
+   case StepId::LockScale: return 2;
+   default: return 0;
+   }
+}
+
+int PointOfViewWizardPage::GetChoiceValue(StepId step) const
+{
+   const ViewSetup& vs = GetViewSetup();
+   switch (step)
+   {
+   case StepId::WindowRecommend: return m_windowRecommendChoice;
+   case StepId::ViewMode: return vs.mMode == ViewLayoutMode::Window ? 0 : (vs.mMode == ViewLayoutMode::Camera ? 1 : 2);
+   case StepId::Units: return IsImperial() ? 1 : 0;
+   case StepId::Fit: return m_autoFitMode;
+   case StepId::LockScale: return m_lockScale ? 0 : 1;
+   default: return 0;
+   }
+}
+
+bool PointOfViewWizardPage::IsChoiceDisabled(StepId step, int index) const
+{
+   return step == StepId::Fit && index > 0 && !m_fitEditable;
+}
+
+void PointOfViewWizardPage::SetChoiceValue(StepId step, int value)
+{
+   switch (step)
+   {
+   case StepId::WindowRecommend:
+      m_windowRecommendChoice = clamp(value, 0, 1);
+      break;
+
+   case StepId::ViewMode:
+   {
+      ViewSetup& vs = GetViewSetup();
+      const ViewLayoutMode target = value == 0 ? ViewLayoutMode::Window : value == 1 ? ViewLayoutMode::Camera : ViewLayoutMode::Legacy;
+      if (vs.mMode == target)
+         break;
+      if (target == ViewLayoutMode::Window)
+      {
+         SwitchToWindow();
+         break;
+      }
+      vs.mMode = target;
+      m_pendingRotation = vs.mViewportRotation;
+      m_animInitialized = false;
+      m_dirty = true;
+      OnViewChanged();
+      RebuildSteps();
+      RequestRebuild();
+      break;
+   }
+
+   case StepId::Units:
+   {
+      value = clamp(value, 0, 1);
+      if (value == (IsImperial() ? 1 : 0))
+         break;
+      g_settingsService.GetActiveSettings().SetPlayer_Units(value, false);
+      g_settingsService.GetAppSettings().Save();
+      m_animInitialized = false;
+      RequestRebuild();
+      break;
+   }
+
+   case StepId::Fit:
+   {
+      const int choice = clamp(value, 0, 2);
+      if (choice > 0 && !m_fitEditable)
+         break;
+      const int previous = m_autoFitMode;
+      m_autoFitMode = choice;
+      if (choice > 0 && m_player->PerformAutoFit(choice, m_autoFitPos))
+         OnViewChanged();
+      if (previous != choice || choice > 0)
+         m_dirty = true;
+      m_animInitialized = false;
+      RebuildSteps();
+      if (m_step >= static_cast<int>(m_steps.size()))
+         m_step = std::max(0, static_cast<int>(m_steps.size()) - 1);
+      RequestRebuild();
+      break;
+   }
+
+   case StepId::LockScale:
+      m_lockScale = clamp(value, 0, 1) == 0;
+      break;
+
+   default: break;
+   }
+}
+
+string PointOfViewWizardPage::GetChoiceLabel(StepId step, int index) const
+{
+   switch (step)
+   {
+   case StepId::WindowRecommend:
+      return index == 0 ? "Switch to Window (recommended)"s : std::format("Keep {} view", GetViewSetup().mMode == ViewLayoutMode::Legacy ? "Legacy" : "Camera");
+   case StepId::ViewMode:
+      switch (index)
+      {
+      case 0: return "Window (recommended)"s;
+      case 1: return "Camera"s;
+      default: return "Legacy"s;
+      }
+   case StepId::Units: return index == 1 ? "Imperial (inches)"s : "Metric (centimeters)"s;
+   case StepId::Fit:
+      switch (index)
+      {
+      case 0: return "Manual"s;
+      case 1: return "Fit Table"s;
+      case 2: return "Fit Screen"s;
+      default: return ""s;
+      }
+   case StepId::LockScale: return index == 0 ? "Lock XYZ Scale"s : "Independent X/Y/Z"s;
+   default: return ""s;
+   }
+}
+
+string PointOfViewWizardPage::GetChoiceDescription(StepId step, int index) const
+{
+   switch (step)
+   {
+   case StepId::WindowRecommend:
+      return index == 0 ? "Use the cabinet Window projection and apply Fit Table. Recommended for cabinet playfields."s
+                        : "Continue with the current view. You can still switch later using Advanced controls."s;
+   case StepId::ViewMode:
+      switch (index)
+      {
+      case 0: return "Cabinet window projection: models the table behind the physical screen and uses screen size and player position. Recommended."s;
+      case 1: return "Classic perspective camera for desktop or standard screens. Uses Camera X/Y/Z, Look at and Field Of View."s;
+      default: return "Old compatibility projection with fixed camera fitting and Layback. Keeps old table POVs working."s;
+      }
+   case StepId::Units:
+      return index == 1 ? "Show lengths in inches (US). Stored values are unchanged."s : "Show lengths in centimeters (metric). Stored values are unchanged."s;
+   case StepId::Fit:
+      switch (index)
+      {
+      case 0: return "Keep the current view and fine-tune it with the offsets and scales."s;
+      case 1: return "Fit the whole table on screen without stretching. Recommended."s;
+      case 2: return "Stretch the table to fill the whole screen."s;
+      default: return ""s;
+      }
+   case StepId::LockScale:
+      return index == 0 ? "Changing any scale changes all three axes equally. Recommended for proportional tables."s
+                        : "Adjust each scale independently. Window mode still keeps Y and Z linked."s;
+   default: return ""s;
+   }
+}
+
+const char* PointOfViewWizardPage::GetChoiceIcon(StepId step, int index) const
+{
+   switch (step)
+   {
+   case StepId::WindowRecommend: return index == 0 ? ICON_LC_MONITOR : ICON_LC_EYE;
+   case StepId::ViewMode: return index == 0 ? ICON_LC_MONITOR : index == 1 ? ICON_LC_EYE : ICON_LC_ROTATE_3D;
+   case StepId::Units: return ICON_LC_RULER;
+   case StepId::Fit: return index == 0 ? ICON_LC_SLIDERS_HORIZONTAL : index == 1 ? ICON_LC_RECTANGLE_VERTICAL : ICON_LC_MONITOR;
+   case StepId::LockScale: return index == 0 ? ICON_LC_LOCK : ICON_LC_LOCK_OPEN;
+   default: return ICON_LC_SLIDERS_HORIZONTAL;
+   }
 }
 
 bool PointOfViewWizardPage::IsFloatStep(StepId step) const
 {
    switch (step)
    {
+   case StepId::ScreenSize:
+   case StepId::FitPos:
    case StepId::Vertical:
    case StepId::Horizontal:
    case StepId::ScaleX:
@@ -345,7 +810,15 @@ bool PointOfViewWizardPage::IsFloatStep(StepId step) const
    case StepId::ScaleZ:
    case StepId::LookAt:
    case StepId::FOV:
-   case StepId::Layback: return true;
+   case StepId::Layback:
+   case StepId::CameraX:
+   case StepId::CameraY:
+   case StepId::CameraZ:
+   case StepId::WindowTop:
+   case StepId::WindowBottom:
+   case StepId::PlayerX:
+   case StepId::PlayerY:
+   case StepId::PlayerZ: return true;
    default: return false;
    }
 }
@@ -372,16 +845,28 @@ float PointOfViewWizardPage::GetZoomDisplayScale() const
 float PointOfViewWizardPage::GetFloatValue(StepId step) const
 {
    const ViewSetup& vs = GetViewSetup();
+   const Settings& settings = GetTableSettings();
+   const bool imperial = IsImperial();
    switch (step)
    {
-   case StepId::Vertical: return vs.mViewVOfs;
-   case StepId::Horizontal: return vs.mViewHOfs;
+   case StepId::Vertical: return Units::CmToDisplay(vs.mViewVOfs, imperial);
+   case StepId::Horizontal: return Units::CmToDisplay(vs.mViewHOfs, imperial);
    case StepId::ScaleX: return vs.mSceneScaleX * GetZoomDisplayScale();
    case StepId::ScaleY: return vs.mSceneScaleY * GetZoomDisplayScale();
    case StepId::ScaleZ: return vs.mSceneScaleZ * GetZoomDisplayScale();
    case StepId::LookAt: return vs.mLookAt;
    case StepId::FOV: return vs.mFOV;
    case StepId::Layback: return vs.mLayback;
+   case StepId::ScreenSize: return GetScreenDiagonalDisplay();
+   case StepId::FitPos: return m_autoFitPos * 100.f;
+   case StepId::CameraX: return Units::CmToDisplay(VPUTOCM(vs.mViewX), imperial);
+   case StepId::CameraY: return Units::CmToDisplay(VPUTOCM(vs.mViewY), imperial);
+   case StepId::CameraZ: return Units::CmToDisplay(VPUTOCM(vs.mViewZ), imperial);
+   case StepId::WindowTop: return Units::CmToDisplay(VPUTOCM(vs.mWindowTopZOfs), imperial);
+   case StepId::WindowBottom: return Units::CmToDisplay(VPUTOCM(vs.mWindowBottomZOfs), imperial);
+   case StepId::PlayerX: return Units::CmToDisplay(settings.GetPlayer_ScreenPlayerX(), imperial);
+   case StepId::PlayerY: return Units::CmToDisplay(settings.GetPlayer_ScreenPlayerY(), imperial);
+   case StepId::PlayerZ: return Units::CmToDisplay(settings.GetPlayer_ScreenPlayerZ(), imperial);
    default: return 0.f;
    }
 }
@@ -389,25 +874,106 @@ float PointOfViewWizardPage::GetFloatValue(StepId step) const
 void PointOfViewWizardPage::SetFloatValue(StepId step, float value)
 {
    ViewSetup& vs = GetViewSetup();
+   const bool imperial = IsImperial();
    value = clamp(value, GetFloatMin(step), GetFloatMax(step));
    switch (step)
    {
-   case StepId::Vertical: vs.mViewVOfs = value; break;
-   case StepId::Horizontal: vs.mViewHOfs = value; break;
-   case StepId::ScaleX: vs.mSceneScaleX = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f); break;
+   case StepId::Vertical: vs.mViewVOfs = Units::DisplayToCm(value, imperial); break;
+   case StepId::Horizontal: vs.mViewHOfs = Units::DisplayToCm(value, imperial); break;
+   case StepId::ScaleX:
+   {
+      const float newRaw = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f);
+      const float delta = newRaw - vs.mSceneScaleX;
+      vs.mSceneScaleX = newRaw;
+      if (m_lockScale)
+      {
+         vs.mSceneScaleY = clamp(vs.mSceneScaleY + delta, 0.5f, 1.5f);
+         vs.mSceneScaleZ = clamp(vs.mSceneScaleZ + delta, 0.5f, 1.5f);
+      }
+      break;
+   }
    case StepId::ScaleY:
-      vs.mSceneScaleY = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f);
+   {
+      const float newRaw = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f);
+      const float delta = newRaw - vs.mSceneScaleY;
+      vs.mSceneScaleY = newRaw;
       if (vs.mMode == ViewLayoutMode::Window)
          vs.mSceneScaleZ = vs.mSceneScaleY; // Window projection keeps Y and Z scaling equal
+      else if (m_lockScale)
+         vs.mSceneScaleZ = clamp(vs.mSceneScaleZ + delta, 0.5f, 1.5f);
+      if (m_lockScale)
+         vs.mSceneScaleX = clamp(vs.mSceneScaleX + delta, 0.5f, 1.5f);
       break;
+   }
    case StepId::ScaleZ:
-      vs.mSceneScaleZ = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f);
+   {
+      const float newRaw = clamp(value / GetZoomDisplayScale(), 0.5f, 1.5f);
+      const float delta = newRaw - vs.mSceneScaleZ;
+      vs.mSceneScaleZ = newRaw;
       if (vs.mMode == ViewLayoutMode::Window)
          vs.mSceneScaleY = vs.mSceneScaleZ;
+      else if (m_lockScale)
+         vs.mSceneScaleY = clamp(vs.mSceneScaleY + delta, 0.5f, 1.5f);
+      if (m_lockScale)
+         vs.mSceneScaleX = clamp(vs.mSceneScaleX + delta, 0.5f, 1.5f);
       break;
+   }
    case StepId::LookAt: vs.mLookAt = value; break;
    case StepId::FOV: vs.mFOV = value; break;
    case StepId::Layback: vs.mLayback = value; break;
+
+   case StepId::FitPos:
+      m_autoFitPos = clamp(value / 100.f, 0.f, 0.2f);
+      if (m_autoFitMode > 0 && m_player->PerformAutoFit(m_autoFitMode, m_autoFitPos))
+         OnViewChanged();
+      m_dirty = true;
+      return;
+
+   case StepId::ScreenSize:
+   {
+      const float diagonalCm = Units::DisplayToCm(value, imperial);
+      const float aspect = m_displayValid && m_displayAspect > 0.01f ? m_displayAspect
+         : std::max(std::max(1.f, GetScreenWidthCm()), std::max(1.f, GetScreenHeightCm())) / std::max(1.f, std::min(GetScreenWidthCm(), GetScreenHeightCm()));
+      const float width = clamp(diagonalCm * aspect / std::sqrt(aspect * aspect + 1.f), 5.f, 200.f);
+      const float height = clamp(diagonalCm / std::sqrt(aspect * aspect + 1.f), 5.f, 200.f);
+      Settings& active = g_settingsService.GetActiveSettings();
+      active.SetPlayer_ScreenWidth(width, false);
+      active.SetPlayer_ScreenHeight(height, false);
+      m_globalDirty = true;
+      if (m_autoFitMode > 0)
+         m_dirty = true;
+      UpdateWindowAfterGlobalChange();
+      return;
+   }
+
+   case StepId::CameraX: vs.mViewX = CMTOVPU(Units::DisplayToCm(value, imperial)); break;
+   case StepId::CameraY: vs.mViewY = CMTOVPU(Units::DisplayToCm(value, imperial)); break;
+   case StepId::CameraZ: vs.mViewZ = CMTOVPU(Units::DisplayToCm(value, imperial)); break;
+   case StepId::WindowTop:
+      vs.mWindowTopZOfs = CMTOVPU(Units::DisplayToCm(value, imperial));
+      SyncWindowViewFromGlobals();
+      break;
+   case StepId::WindowBottom:
+      vs.mWindowBottomZOfs = CMTOVPU(Units::DisplayToCm(value, imperial));
+      SyncWindowViewFromGlobals();
+      break;
+   case StepId::PlayerX:
+   case StepId::PlayerY:
+   case StepId::PlayerZ:
+   {
+      Settings& active = g_settingsService.GetActiveSettings();
+      const float cm = Units::DisplayToCm(value, imperial);
+      if (step == StepId::PlayerX)
+         active.SetPlayer_ScreenPlayerX(cm, false);
+      else if (step == StepId::PlayerY)
+         active.SetPlayer_ScreenPlayerY(cm, false);
+      else
+         active.SetPlayer_ScreenPlayerZ(cm, false);
+      m_globalDirty = true;
+      SyncWindowViewFromGlobals();
+      OnViewChanged();
+      return;
+   }
    default: return;
    }
    if (IsFineTuneStep(step))
@@ -418,42 +984,75 @@ void PointOfViewWizardPage::SetFloatValue(StepId step, float value)
 
 float PointOfViewWizardPage::GetFloatMin(StepId step) const
 {
+   const bool imperial = IsImperial();
    switch (step)
    {
-   case StepId::Vertical: return -20.f;
-   case StepId::Horizontal: return -30.f;
+   case StepId::Vertical: return Units::CmToDisplay(-20.f, imperial);
+   case StepId::Horizontal: return Units::CmToDisplay(-30.f, imperial);
    case StepId::ScaleX:
    case StepId::ScaleY:
    case StepId::ScaleZ: return 0.5f * GetZoomDisplayScale();
    case StepId::LookAt: return 0.f;
    case StepId::FOV: return 25.f;
    case StepId::Layback: return -90.f;
+   case StepId::ScreenSize: return Units::CmToDisplay(20.f, imperial);
+   case StepId::FitPos: return 0.f;
+   case StepId::CameraX: return Units::CmToDisplay(-30.f, imperial);
+   case StepId::CameraY: return Units::CmToDisplay(-100.f, imperial);
+   case StepId::CameraZ: return Units::CmToDisplay(-100.f, imperial);
+   case StepId::WindowTop:
+   case StepId::WindowBottom: return Units::CmToDisplay(0.f, imperial);
+   case StepId::PlayerX: return Units::CmToDisplay(-30.f, imperial);
+   case StepId::PlayerY: return Units::CmToDisplay(-70.f, imperial);
+   case StepId::PlayerZ: return Units::CmToDisplay(30.f, imperial);
    default: return 0.f;
    }
 }
 
 float PointOfViewWizardPage::GetFloatMax(StepId step) const
 {
+   const bool imperial = IsImperial();
    switch (step)
    {
-   case StepId::Vertical: return 50.f;
-   case StepId::Horizontal: return 30.f;
+   case StepId::Vertical: return Units::CmToDisplay(50.f, imperial);
+   case StepId::Horizontal: return Units::CmToDisplay(30.f, imperial);
    case StepId::ScaleX:
    case StepId::ScaleY:
    case StepId::ScaleZ: return 1.5f * GetZoomDisplayScale();
    case StepId::LookAt: return 100.f;
    case StepId::FOV: return 90.f;
    case StepId::Layback: return 90.f;
+   case StepId::ScreenSize: return Units::CmToDisplay(220.f, imperial);
+   case StepId::FitPos: return 20.f;
+   case StepId::CameraX: return Units::CmToDisplay(30.f, imperial);
+   case StepId::CameraY: return Units::CmToDisplay(100.f, imperial);
+   case StepId::CameraZ: return Units::CmToDisplay(100.f, imperial);
+   case StepId::WindowTop:
+   case StepId::WindowBottom: return Units::CmToDisplay(50.f, imperial);
+   case StepId::PlayerX: return Units::CmToDisplay(30.f, imperial);
+   case StepId::PlayerY: return Units::CmToDisplay(30.f, imperial);
+   case StepId::PlayerZ: return Units::CmToDisplay(100.f, imperial);
    default: return 1.f;
    }
 }
 
 float PointOfViewWizardPage::GetFloatStep(StepId step) const
 {
+   const bool imperial = IsImperial();
    switch (step)
    {
    case StepId::Vertical:
-   case StepId::Horizontal: return 0.5f;
+   case StepId::Horizontal:
+   case StepId::CameraX:
+   case StepId::CameraY:
+   case StepId::CameraZ:
+   case StepId::WindowTop:
+   case StepId::WindowBottom:
+   case StepId::PlayerX:
+   case StepId::PlayerY:
+   case StepId::PlayerZ: return Units::LengthStepDisplay(imperial);
+   case StepId::ScreenSize: return Units::DiagonalStepDisplay(imperial);
+   case StepId::FitPos: return 1.f;
    case StepId::ScaleX:
    case StepId::ScaleY:
    case StepId::ScaleZ:
@@ -482,21 +1081,27 @@ float PointOfViewWizardPage::FromNormalized(StepId step, float normalized) const
 
 string PointOfViewWizardPage::FormatFloatValue(StepId step, float value) const
 {
+   const bool imperial = IsImperial();
    switch (step)
    {
    case StepId::Vertical:
-   case StepId::Horizontal:
-   {
-      if (fabsf(value) < 0.05f)
-         value = 0.f;
-      return std::format("{:+.1f} cm", value);
-   }
+   case StepId::Horizontal: return Units::FormatDisplay(value, imperial, true, 1);
    case StepId::ScaleX:
    case StepId::ScaleY:
    case StepId::ScaleZ: return std::format("{:.0f} %", value);
    case StepId::LookAt: return GetViewSetup().mMode == ViewLayoutMode::Legacy ? std::format("{:.1f} deg", value) : std::format("{:.0f} %", value);
    case StepId::FOV: return std::format("{:.0f} deg", value);
    case StepId::Layback: return std::format("{:+.0f} deg", value);
+   case StepId::FitPos: return std::format("{:.0f} %", value);
+   case StepId::ScreenSize:
+   case StepId::CameraX:
+   case StepId::CameraY:
+   case StepId::CameraZ:
+   case StepId::WindowTop:
+   case StepId::WindowBottom:
+   case StepId::PlayerX:
+   case StepId::PlayerY:
+   case StepId::PlayerZ: return Units::FormatDisplay(value, imperial, false, 1);
    default: return std::format("{:.1f}", value);
    }
 }
@@ -507,77 +1112,26 @@ vector<std::pair<string, string>> PointOfViewWizardPage::GetSummaryRows() const
    const ViewSetup& vs = GetViewSetup();
    switch (vs.mMode)
    {
-   case ViewLayoutMode::Window: rows.emplace_back("View mode"s, "Cabinet window"s); break;
+   case ViewLayoutMode::Window: rows.emplace_back("View mode"s, "Window"s); break;
    case ViewLayoutMode::Camera: rows.emplace_back("View mode"s, "Camera"s); break;
    case ViewLayoutMode::Legacy: rows.emplace_back("View mode"s, "Legacy"s); break;
    }
    for (const StepId step : m_steps)
    {
-      if (step == StepId::Finish)
+      if (step == StepId::Finish || step == StepId::ViewMode || step == StepId::WindowRecommend || step == StepId::Units)
          continue;
-      string label = GetStepTitle(step);
-      string value;
+      if (step == StepId::FitPos && m_autoFitMode == 0)
+         continue;
       if (step == StepId::Fit)
-         value = GetFitChoiceLabel(m_autoFitMode);
+         rows.emplace_back("Auto-fit"s, GetChoiceLabel(step, m_autoFitMode));
+      else if (step == StepId::LockScale)
+         rows.emplace_back("Scale lock"s, m_lockScale ? "Locked"s : "Independent"s);
       else if (step == StepId::Rotation)
-         value = std::format("{:.0f}°", m_pendingRotation);
+         rows.emplace_back(GetStepTitle(step), std::format("{:.0f}°", m_pendingRotation));
       else
-         value = FormatFloatValue(step, GetFloatValue(step));
-      rows.emplace_back(std::move(label), std::move(value));
+         rows.emplace_back(GetStepTitle(step), FormatFloatValue(step, GetFloatValue(step)));
    }
    return rows;
-}
-
-string PointOfViewWizardPage::GetFitChoiceLabel(int choice) const
-{
-   switch (choice)
-   {
-   case 0: return "Manual"s;
-   case 1: return "Fit Table"s;
-   case 2: return "Fit Screen"s;
-   default: return ""s;
-   }
-}
-
-string PointOfViewWizardPage::GetFitChoiceDescription(int choice) const
-{
-   switch (choice)
-   {
-   case 0: return "Keep the current view and fine-tune it with the offsets and scales."s;
-   case 1: return "Fit the whole table on screen without stretching. Recommended."s;
-   case 2: return "Stretch the table to fill the whole screen."s;
-   default: return ""s;
-   }
-}
-
-const char* PointOfViewWizardPage::GetFitChoiceIcon(int choice) const
-{
-   switch (choice)
-   {
-   case 0: return ICON_LC_SLIDERS_HORIZONTAL;
-   case 1: return ICON_LC_RECTANGLE_VERTICAL;
-   case 2: return ICON_LC_MONITOR;
-   default: return ICON_LC_SLIDERS_HORIZONTAL;
-   }
-}
-
-void PointOfViewWizardPage::SetFitChoice(int choice)
-{
-   choice = clamp(choice, 0, 2);
-   if (choice > 0 && !m_fitEditable)
-      return;
-   const int previous = m_autoFitMode;
-   m_autoFitMode = choice;
-   if (choice > 0)
-   {
-      if (m_player->PerformAutoFit(choice, m_autoFitPos))
-      {
-         OnViewChanged();
-         m_animInitialized = false;
-      }
-   }
-   if (previous != choice || (choice > 0 && m_dirty))
-      m_dirty = true;
 }
 
 string PointOfViewWizardPage::GetFinishChoiceLabel(FinishChoice choice) const
@@ -586,7 +1140,8 @@ string PointOfViewWizardPage::GetFinishChoiceLabel(FinishChoice choice) const
    {
    case FinishChoice::Save: return "Save for this table"s;
    case FinishChoice::Reset: return "Reset view"s;
-   case FinishChoice::Advanced: return "Advanced settings"s;
+   case FinishChoice::AdvancedControls: return m_advancedMode ? "Quick controls"s : "Advanced controls"s;
+   case FinishChoice::Advanced: return "Full POV page"s;
    case FinishChoice::Discard: return "Discard & exit"s;
    default: return ""s;
    }
@@ -598,7 +1153,10 @@ string PointOfViewWizardPage::GetFinishChoiceDescription(FinishChoice choice) co
    {
    case FinishChoice::Save: return "Store these settings in this table's settings file. The table file is not modified."s;
    case FinishChoice::Reset: return "Restore the previous view or the table's default view without leaving the wizard."s;
-   case FinishChoice::Advanced: return "Open the full Point of View page with all camera and window parameters."s;
+   case FinishChoice::AdvancedControls:
+      return m_advancedMode ? "Hide the extra camera, window and cabinet adjustments and return to the quick cabinet flow."s
+                            : "Show extra controls in this wizard: view mode, scale lock, camera XYZ, window Z offsets and global cabinet position."s;
+   case FinishChoice::Advanced: return "Open the full Point of View settings page with all camera and window parameters."s;
    case FinishChoice::Discard: return "Leave without saving and restore the previous view."s;
    default: return ""s;
    }
@@ -610,7 +1168,8 @@ const char* PointOfViewWizardPage::GetFinishChoiceIcon(FinishChoice choice) cons
    {
    case FinishChoice::Save: return ICON_LC_SAVE;
    case FinishChoice::Reset: return ICON_LC_UNDO_2;
-   case FinishChoice::Advanced: return ICON_LC_SETTINGS;
+   case FinishChoice::AdvancedControls: return m_advancedMode ? ICON_LC_SLIDERS_HORIZONTAL : ICON_LC_SETTINGS;
+   case FinishChoice::Advanced: return ICON_LC_EYE;
    case FinishChoice::Discard: return ICON_LC_X;
    default: return ICON_LC_SAVE;
    }
@@ -698,7 +1257,24 @@ void PointOfViewWizardPage::Confirm()
       ExecuteResetChoice(m_resetChoice);
       return;
    }
-   if (CurrentStep() == StepId::Finish)
+   const StepId step = CurrentStep();
+   if (step == StepId::WindowRecommend)
+   {
+      if (m_windowRecommendChoice == 0)
+         SwitchToWindow();
+      else
+      {
+         m_windowRecommendHandled = true;
+         RebuildSteps();
+      }
+      m_step = 0;
+      m_adjusting = false;
+      m_adjustDirection = 0;
+      m_animInitialized = false;
+      RequestRebuild();
+      return;
+   }
+   if (step == StepId::Finish)
    {
       ExecuteFinishChoice(m_finishChoice);
       return;
@@ -742,8 +1318,19 @@ void PointOfViewWizardPage::ExecuteFinishChoice(FinishChoice choice)
       m_resetChoice = ResetChoice::Previous;
       RequestRebuild();
       break;
+   case FinishChoice::AdvancedControls:
+      m_advancedMode = !m_advancedMode;
+      m_finishChoice = FinishChoice::Save;
+      m_animInitialized = false;
+      RebuildSteps();
+      m_step = 0;
+      m_adjusting = false;
+      m_adjustDirection = 0;
+      RequestRebuild();
+      break;
    case FinishChoice::Advanced:
    {
+      CommitGlobalChanges();
       ViewSetup& vs = GetViewSetup();
       const float rotation = ViewSetup::NormalizeViewportRotation(m_pendingRotation);
       if (fabsf(rotation - vs.mViewportRotation) > 0.01f)
@@ -775,6 +1362,7 @@ void PointOfViewWizardPage::ExecuteResetChoice(ResetChoice choice)
 
 void PointOfViewWizardPage::RestorePreviousView()
 {
+   RestoreInitialGlobals();
    GetViewSetup() = m_initialViewSetup;
    m_autoFitMode = m_initialAutoFitMode;
    m_autoFitPos = m_initialAutoFitPos;
@@ -783,9 +1371,10 @@ void PointOfViewWizardPage::RestorePreviousView()
    m_resetMenu = false;
    m_adjusting = false;
    m_adjustDirection = 0;
+   m_animInitialized = false;
    OnViewChanged();
    RebuildSteps();
-   GoToStep(0);
+   m_step = 0;
    RequestRebuild();
 }
 
@@ -795,13 +1384,16 @@ void PointOfViewWizardPage::RestoreDefaultView()
    m_autoFitMode = m_defaultAutoFitMode;
    m_autoFitPos = m_defaultAutoFitPos;
    m_pendingRotation = m_defaultViewSetup.mViewportRotation;
+   if (GetViewSetup().mMode == ViewLayoutMode::Window)
+      SyncWindowViewFromGlobals();
    m_dirty = true;
    m_resetMenu = false;
    m_adjusting = false;
    m_adjustDirection = 0;
+   m_animInitialized = false;
    OnViewChanged();
    RebuildSteps();
-   GoToStep(0);
+   m_step = 0;
    RequestRebuild();
 }
 
@@ -829,6 +1421,7 @@ void PointOfViewWizardPage::Save()
 
 void PointOfViewWizardPage::SaveAndClose()
 {
+   CommitGlobalChanges();
    if (m_dirty)
    {
       Settings& tableSettings = GetTableSettings();
@@ -851,6 +1444,8 @@ void PointOfViewWizardPage::DiscardAndClose()
 {
    if (m_opened)
    {
+      RestoreInitialGlobals();
+      g_settingsService.GetAppSettings().Save();
       GetViewSetup() = m_initialViewSetup;
       OnViewChanged();
       m_dirty = false;
@@ -966,15 +1561,23 @@ void PointOfViewWizardPage::AdjustItem(float direction, bool isInitialPress)
       m_finishChoice = static_cast<FinishChoice>((current + (direction > 0.f ? 1 : count - 1)) % count);
       return;
    }
-   if (step == StepId::Fit)
+   if (IsChoiceStep(step))
    {
       if (!isInitialPress)
          return;
-      const int current = m_autoFitMode;
-      int next = (current + (direction > 0.f ? 1 : GetFitChoiceCount() - 1)) % GetFitChoiceCount();
-      if (next > 0 && !m_fitEditable)
-         next = 0;
-      SetFitChoice(next);
+      const int count = GetChoiceCount(step);
+      if (count <= 0)
+         return;
+      const int current = GetChoiceValue(step);
+      for (int offset = 1; offset <= count; ++offset)
+      {
+         const int next = (current + (direction > 0.f ? offset : count - offset)) % count;
+         if (!IsChoiceDisabled(step, next))
+         {
+            SetChoiceValue(step, next);
+            break;
+         }
+      }
       return;
    }
    if (step == StepId::Rotation)
@@ -1208,8 +1811,8 @@ void PointOfViewWizardPage::RenderDeck(ImDrawList* dl, ImFont* font, const ImVec
       const ImVec4 previewRect(inner.x, inner.y, previewW, inner.w);
       RenderPreview(dl, font, previewRect, dpi, baseFont);
       const ImVec4 controlRect(inner.x + previewW + colGap, inner.y, inner.z - previewW - colGap, inner.w);
-      if (step == StepId::Fit)
-         RenderFitChoices(dl, font, controlRect, dpi, baseFont);
+      if (IsChoiceStep(step))
+         RenderChoices(dl, font, controlRect, dpi, baseFont, step);
       else if (step == StepId::Rotation)
          RenderRotationControl(dl, font, controlRect, dpi, baseFont);
       else
@@ -1217,33 +1820,42 @@ void PointOfViewWizardPage::RenderDeck(ImDrawList* dl, ImFont* font, const ImVec
    }
    else if (step == StepId::Finish)
    {
-      const float summaryW = inner.z * 0.43f;
+      const auto rows = GetSummaryRows();
+      const bool manyRows = rows.size() > 10;
+      const float summaryW = inner.z * (manyRows ? 0.50f : 0.43f);
       const ImVec4 summaryRect(inner.x, inner.y, summaryW, inner.w);
       const ImVec4 choicesRect(inner.x + summaryW + 18.f * dpi, inner.y, inner.z - summaryW - 18.f * dpi, inner.w);
-      // Summary column
+      // Summary column (switch to two compact columns when advanced controls add many rows)
       DrawTrackedText(dl, font, std::max(11.f * dpi, baseFont * 0.66f), ImVec2(summaryRect.x, summaryRect.y), kColAccent, "CURRENT SETTINGS"s, baseFont * 0.07f);
-      const auto rows = GetSummaryRows();
       const float rowTop = summaryRect.y + baseFont * 1.55f;
-      const float rowH = std::min(46.f * dpi, (summaryRect.w - baseFont * 1.55f) / std::max(1, static_cast<int>(rows.size())));
-      const float rowLabelSize = std::max(12.f * dpi, baseFont * 0.84f);
-      const float rowValueSize = std::max(13.f * dpi, baseFont * 0.96f);
+      const int cols = manyRows ? 2 : 1;
+      const int perCol = (static_cast<int>(rows.size()) + cols - 1) / std::max(1, cols);
+      const float colGap = 12.f * dpi;
+      const float colW = (summaryRect.z - colGap * (cols - 1)) / cols;
+      const float rowH = std::min(46.f * dpi, (summaryRect.w - baseFont * 1.55f) / std::max(1, perCol));
+      const float rowLabelSize = std::max(11.f * dpi, baseFont * (manyRows ? 0.74f : 0.84f));
+      const float rowValueSize = std::max(12.f * dpi, baseFont * (manyRows ? 0.84f : 0.96f));
       for (int i = 0; i < static_cast<int>(rows.size()); ++i)
       {
-         const float y = rowTop + i * rowH;
+         const int col = i / std::max(1, perCol);
+         const int row = i % std::max(1, perCol);
+         const float x = summaryRect.x + col * (colW + colGap);
+         const float y = rowTop + row * rowH;
          const float midY = y + rowH * 0.5f;
-         dl->AddText(font, rowLabelSize, ImVec2(summaryRect.x, midY - rowLabelSize * 0.65f), kColDim, rows[i].first.c_str());
-         const string valueText = Ellipsize(font, rowValueSize, rows[i].second, summaryRect.z * 0.55f);
+         const string labelText = Ellipsize(font, rowLabelSize, rows[i].first, colW * 0.58f);
+         dl->AddText(font, rowLabelSize, ImVec2(x, midY - rowLabelSize * 0.65f), kColDim, labelText.c_str());
+         const string valueText = Ellipsize(font, rowValueSize, rows[i].second, colW * 0.50f);
          const float valueW = TextW(font, rowValueSize, valueText);
-         dl->AddText(font, rowValueSize, ImVec2(summaryRect.x + summaryRect.z - valueW, midY - rowValueSize * 0.65f), kColText, valueText.c_str());
-         if (i + 1 < static_cast<int>(rows.size()))
-            dl->AddLine(ImVec2(summaryRect.x, y + rowH - 0.5f * dpi), ImVec2(summaryRect.x + summaryRect.z, y + rowH - 0.5f * dpi), kColSeparator, 1.f * dpi);
+         dl->AddText(font, rowValueSize, ImVec2(x + colW - valueW, midY - rowValueSize * 0.65f), kColText, valueText.c_str());
+         if (row + 1 < perCol && i + 1 < static_cast<int>(rows.size()))
+            dl->AddLine(ImVec2(x, y + rowH - 0.5f * dpi), ImVec2(x + colW, y + rowH - 0.5f * dpi), kColSeparator, 1.f * dpi);
       }
       RenderFinishChoices(dl, font, choicesRect, dpi, baseFont);
    }
    else
    {
-      if (step == StepId::Fit)
-         RenderFitChoices(dl, font, inner, dpi, baseFont);
+      if (IsChoiceStep(step))
+         RenderChoices(dl, font, inner, dpi, baseFont, step);
       else if (step == StepId::Rotation)
          RenderRotationControl(dl, font, inner, dpi, baseFont);
       else
@@ -1297,12 +1909,12 @@ void PointOfViewWizardPage::RenderPreview(ImDrawList* dl, ImFont* font, const Im
    }
    else if (step == StepId::Vertical)
    {
-      const float v = m_animInitialized ? m_animValue : GetFloatValue(step);
+      const float v = Units::DisplayToCm(m_animInitialized ? m_animValue : GetFloatValue(step), IsImperial());
       offsetY = clamp(v / 50.f, -0.4f, 0.7f) * screenH * 0.30f;
    }
    else if (step == StepId::Horizontal)
    {
-      const float v = m_animInitialized ? m_animValue : GetFloatValue(step);
+      const float v = Units::DisplayToCm(m_animInitialized ? m_animValue : GetFloatValue(step), IsImperial());
       offsetX = clamp(v / 30.f, -1.f, 1.f) * screenW * 0.28f;
    }
    else if (step == StepId::ScaleX)
@@ -1389,51 +2001,58 @@ void PointOfViewWizardPage::RenderPreview(ImDrawList* dl, ImFont* font, const Im
    }
 }
 
-void PointOfViewWizardPage::RenderFitChoices(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont)
+void PointOfViewWizardPage::RenderChoices(ImDrawList* dl, ImFont* font, const ImVec4& rect, float dpi, float baseFont, StepId step)
 {
-   const int count = GetFitChoiceCount();
-   const int selected = GetFitChoice();
+   const int count = GetChoiceCount(step);
+   if (count <= 0)
+      return;
+   const int selected = GetChoiceValue(step);
    const float gap = 9.f * dpi;
    const float cardH = (rect.w - gap * (count - 1)) / count;
-   const float labelSize = std::max(14.f * dpi, baseFont * 1.14f);
-   const float descSize = std::max(11.f * dpi, baseFont * 0.78f);
-   const float iconSize = std::max(22.f * dpi, baseFont * 1.55f);
+   const float labelSize = std::max(13.f * dpi, baseFont * (count > 2 ? 1.02f : 1.12f));
+   const float descSize = std::max(10.f * dpi, baseFont * 0.76f);
+   const float iconSize = std::max(20.f * dpi, baseFont * (count > 2 ? 1.35f : 1.50f));
 
    for (int i = 0; i < count; ++i)
    {
       const ImVec2 cardMin(rect.x, rect.y + i * (cardH + gap));
       const ImVec2 cardMax(rect.x + rect.z, cardMin.y + cardH);
       ImGui::SetCursorScreenPos(cardMin);
-      const string id = std::format("##povwiz_fit_{}" , i);
+      const string id = std::format("##povwiz_choice_{}_{}", static_cast<int>(step), i);
       const bool clicked = ImGui::InvisibleButton(id.c_str(), ImVec2(rect.z, cardH));
       const bool hovered = ImGui::IsItemHovered();
       const bool isSelected = i == selected;
-      const bool disabled = i > 0 && !m_fitEditable;
+      const bool disabled = IsChoiceDisabled(step, i);
       const ImU32 bg = disabled ? IM_COL32(255, 255, 255, 5) : isSelected ? kColCardSelected : hovered ? kColCardHover : kColCard;
       const ImU32 border = isSelected && !disabled ? kColAccent : hovered && !disabled ? IM_COL32(255, 255, 255, 70) : kColCardBorder;
       DrawRoundedCard(dl, cardMin, cardMax, 11.f * dpi, bg, border, isSelected && !disabled ? 2.2f : 1.f, dpi);
       if (isSelected && !disabled)
          dl->AddRectFilled(ImVec2(cardMin.x, cardMin.y + 8.f * dpi), ImVec2(cardMin.x + 4.f * dpi, cardMax.y - 8.f * dpi), kColAccent, 2.f * dpi);
 
-      const float padX = 16.f * dpi;
+      const float padX = 15.f * dpi;
       const ImU32 iconCol = disabled ? kColFaint : isSelected ? kColAccentBright : kColDim;
       const float iconY = cardMin.y + (cardH - iconSize * 1.2f) * 0.5f;
-      dl->AddText(font, iconSize, ImVec2(cardMin.x + padX, iconY), iconCol, GetFitChoiceIcon(i));
+      dl->AddText(font, iconSize, ImVec2(cardMin.x + padX, iconY), iconCol, GetChoiceIcon(step, i));
 
-      const float textX = cardMin.x + padX + iconSize + 12.f * dpi;
-      const float textMaxW = cardMax.x - textX - 42.f * dpi;
-      const bool showDesc = cardH > 44.f * dpi;
-      const string desc = GetFitChoiceDescription(i);
-      const float descH = showDesc ? TextSizeWrapped(font, descSize, desc, textMaxW).y : 0.f;
-      const float textBlockH = labelSize * 1.28f + (showDesc ? descH + 3.f * dpi : 0.f);
+      const float textX = cardMin.x + padX + iconSize + 11.f * dpi;
+      const float textMaxW = cardMax.x - textX - 38.f * dpi;
+      const bool showDesc = cardH > 42.f * dpi;
+      const string label = Ellipsize(font, labelSize, GetChoiceLabel(step, i), textMaxW);
+      const string desc = GetChoiceDescription(step, i);
+      const float descH = showDesc ? std::min(TextSizeWrapped(font, descSize, desc, textMaxW).y, cardH - labelSize * 1.35f - 10.f * dpi) : 0.f;
+      const float textBlockH = labelSize * 1.28f + (showDesc && descH > 0.f ? descH + 3.f * dpi : 0.f);
       const float labelY = cardMin.y + (cardH - textBlockH) * 0.5f;
-      dl->AddText(font, labelSize, ImVec2(textX, labelY), disabled ? kColFaint : isSelected ? kColText : kColDim, GetFitChoiceLabel(i).c_str());
-      if (showDesc)
+      dl->AddText(font, labelSize, ImVec2(textX, labelY), disabled ? kColFaint : isSelected ? kColText : kColDim, label.c_str());
+      if (showDesc && descH > 0.f)
+      {
+         dl->PushClipRect(ImVec2(textX, labelY + labelSize * 1.28f + 2.f * dpi), ImVec2(cardMax.x - 38.f * dpi, cardMax.y - 6.f * dpi), true);
          DrawWrappedText(dl, font, descSize, ImVec2(textX, labelY + labelSize * 1.28f + 2.f * dpi), disabled ? IM_COL32(112, 124, 144, 160) : kColFaint, desc, textMaxW);
-      DrawCircleCheck(dl, ImVec2(cardMax.x - 22.f * dpi, cardMin.y + cardH * 0.5f), 10.f * dpi, dpi, isSelected && !disabled);
+         dl->PopClipRect();
+      }
+      DrawCircleCheck(dl, ImVec2(cardMax.x - 21.f * dpi, cardMin.y + cardH * 0.5f), 10.f * dpi, dpi, isSelected && !disabled);
 
       if (clicked && !disabled)
-         SetFitChoice(i);
+         SetChoiceValue(step, i);
    }
 }
 
@@ -1584,12 +2203,13 @@ void PointOfViewWizardPage::RenderFinishChoices(ImDrawList* dl, ImFont* font, co
 {
    constexpr int count = static_cast<int>(FinishChoice::Count);
    constexpr int cols = 2;
-   const float gap = 9.f * dpi;
+   const int rows = (count + cols - 1) / cols;
+   const float gap = 8.f * dpi;
    const float cardW = (rect.z - gap * (cols - 1)) / cols;
-   const float cardH = (rect.w - gap) * 0.5f;
-   const float labelSize = std::max(12.f * dpi, baseFont * 0.96f);
-   const float descSize = std::max(10.f * dpi, baseFont * 0.72f);
-   const float iconSize = std::max(18.f * dpi, baseFont * 1.20f);
+   const float cardH = (rect.w - gap * (rows - 1)) / rows;
+   const float labelSize = std::max(11.f * dpi, baseFont * 0.90f);
+   const float descSize = std::max(9.5f * dpi, baseFont * 0.68f);
+   const float iconSize = std::max(16.f * dpi, baseFont * 1.10f);
    const int selected = static_cast<int>(m_finishChoice);
 
    for (int i = 0; i < count; ++i)
@@ -1597,35 +2217,38 @@ void PointOfViewWizardPage::RenderFinishChoices(ImDrawList* dl, ImFont* font, co
       const FinishChoice choice = static_cast<FinishChoice>(i);
       const int col = i % cols;
       const int row = i / cols;
-      const ImVec2 cardMin(rect.x + col * (cardW + gap), rect.y + row * (cardH + gap));
-      const ImVec2 cardMax(cardMin.x + cardW, cardMin.y + cardH);
+      const bool fullRow = i == count - 1 && (count % cols) == 1;
+      const float x = rect.x + (fullRow ? 0.f : col * (cardW + gap));
+      const float w = fullRow ? rect.z : cardW;
+      const ImVec2 cardMin(x, rect.y + row * (cardH + gap));
+      const ImVec2 cardMax(x + w, cardMin.y + cardH);
       ImGui::SetCursorScreenPos(cardMin);
-      const bool clicked = ImGui::InvisibleButton(std::format("##povwiz_finish_{}", i).c_str(), ImVec2(cardW, cardH));
+      const bool clicked = ImGui::InvisibleButton(std::format("##povwiz_finish_{}", i).c_str(), ImVec2(w, cardH));
       const bool hovered = ImGui::IsItemHovered();
       const bool isSelected = i == selected;
       const ImU32 accent = choice == FinishChoice::Save ? kColGreen : choice == FinishChoice::Discard ? kColRed : kColAccent;
       const ImU32 bg = isSelected ? (choice == FinishChoice::Save ? IM_COL32(26, 84, 56, 190) : choice == FinishChoice::Discard ? IM_COL32(88, 36, 44, 190) : kColCardSelected)
                                   : hovered ? kColCardHover : kColCard;
       const ImU32 border = isSelected ? accent : hovered ? IM_COL32(255, 255, 255, 80) : kColCardBorder;
-      DrawRoundedCard(dl, cardMin, cardMax, 11.f * dpi, bg, border, isSelected ? 2.2f : 1.f, dpi);
+      DrawRoundedCard(dl, cardMin, cardMax, 10.f * dpi, bg, border, isSelected ? 2.1f : 1.f, dpi);
       if (isSelected)
-         dl->AddRectFilled(ImVec2(cardMin.x, cardMin.y + 8.f * dpi), ImVec2(cardMin.x + 4.f * dpi, cardMax.y - 8.f * dpi), accent, 2.f * dpi);
+         dl->AddRectFilled(ImVec2(cardMin.x, cardMin.y + 7.f * dpi), ImVec2(cardMin.x + 4.f * dpi, cardMax.y - 7.f * dpi), accent, 2.f * dpi);
 
-      const float padX = 11.f * dpi;
-      const float padY = 11.f * dpi;
+      const float padX = 10.f * dpi;
+      const float padY = 8.f * dpi;
       dl->AddText(font, iconSize, ImVec2(cardMin.x + padX, cardMin.y + padY), isSelected ? accent : kColDim, GetFinishChoiceIcon(choice));
-      const float textX = cardMin.x + padX + iconSize + 9.f * dpi;
+      const float textX = cardMin.x + padX + iconSize + 8.f * dpi;
       const float labelMaxW = cardMax.x - textX - padX;
       const string label = Ellipsize(font, labelSize, GetFinishChoiceLabel(choice), labelMaxW);
       dl->AddText(font, labelSize, ImVec2(textX, cardMin.y + padY + (iconSize * 1.15f - labelSize * 1.2f) * 0.5f), isSelected ? kColText : kColDim, label.c_str());
-      const float descY = cardMin.y + padY + iconSize * 1.25f + 5.f * dpi;
-      const float descMaxW = cardW - 2.f * padX;
-      const float descAvailH = cardMax.y - descY - padY;
+      const float descY = cardMin.y + padY + iconSize * 1.25f + 4.f * dpi;
+      const float descMaxW = w - 2.f * padX;
+      const float descAvailH = cardMax.y - descY - padY * 0.7f;
       const string desc = GetFinishChoiceDescription(choice);
       if (descAvailH > descSize && TextSizeWrapped(font, descSize, desc, descMaxW).y > 0.f)
       {
          // Clip the description to the card body so long translations never overflow the tile
-         dl->PushClipRect(ImVec2(cardMin.x + padX, descY), ImVec2(cardMax.x - padX, cardMax.y - padY), true);
+         dl->PushClipRect(ImVec2(cardMin.x + padX, descY), ImVec2(cardMax.x - padX, cardMax.y - padY * 0.7f), true);
          DrawWrappedText(dl, font, descSize, ImVec2(cardMin.x + padX, descY), isSelected ? IM_COL32(215, 225, 240, 230) : kColFaint, desc, descMaxW);
          dl->PopClipRect();
       }
@@ -1700,20 +2323,23 @@ void PointOfViewWizardPage::RenderHints(ImDrawList* dl, ImFont* font, const ImVe
    }
    else
    {
-      if (step == StepId::Fit || step == StepId::Finish)
+      if (IsChoiceStep(step) || step == StepId::Finish)
          adjustVerb = "Choose";
       else if (step == StepId::Rotation)
          adjustVerb = "Rotate";
       else
          adjustVerb = "Adjust";
 
-      if (step == StepId::Finish)
+      if (step == StepId::WindowRecommend)
+         selectVerb = "Confirm"s;
+      else if (step == StepId::Finish)
       {
          switch (m_finishChoice)
          {
          case FinishChoice::Save: selectVerb = "Save & finish"s; break;
          case FinishChoice::Reset: selectVerb = "Open reset"s; break;
-         case FinishChoice::Advanced: selectVerb = "Open advanced"s; break;
+         case FinishChoice::AdvancedControls: selectVerb = m_advancedMode ? "Hide advanced"s : "Show advanced"s; break;
+         case FinishChoice::Advanced: selectVerb = "Open full page"s; break;
          case FinishChoice::Discard: selectVerb = "Discard & exit"s; break;
          default: break;
          }

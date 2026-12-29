@@ -720,6 +720,7 @@ PropArray(Player, AnaglyphRightBlue, float, Float, Float, m_propPlayer_Anaglyph1
    m_propPlayer_Anaglyph10RightBlue)
 
 // Real world cabinet & player settings
+PropEnum(Player, Units, "Units"s, "Unit used to display lengths in the in-game UI and cabinet setup"s, int, 0, "Metric (cm)"s, "Imperial (inches)"s);
 PropFloat(Player, ScreenWidth, "Screen Width"s, "Physical width (cm) of the display area of the playfield (main) screen (width > height)"s, 5.f, 200.f, 95.89f);
 PropFloat(Player, ScreenHeight, "Screen Height"s, "Physical height (cm) of the display area of the playfield (main) screen (width > height)"s, 5.f, 200.f, 53.94f);
 PropFloat(Player, ScreenInclination, "Screen Inclination"s, "Inclination (degree) of the playfield (main) screen, 0 is horizontal"s, -30.f, 30.f, 0.f);

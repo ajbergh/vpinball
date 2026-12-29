@@ -27,6 +27,7 @@ public:
    void Load(const Settings &settings);
    void Save();
    bool IsModified() const { return m_store.IsModified(); }
+   bool IsDefined(VPX::Properties::PropertyRegistry::PropId propId) const { return m_store.IsDefined(propId); }
    void SetModified(const bool modified) { m_store.SetModified(modified); } // Allow to set the modified flag, for example to force a save
    void SetSaveEnabled(const bool enabled) { m_store.SetSaveEnabled(enabled); }
 

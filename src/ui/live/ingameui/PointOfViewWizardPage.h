@@ -98,6 +98,7 @@ private:
    bool ShouldRecommendWindow() const;
    void SwitchToWindow();
    void RebuildSteps();
+   void RebuildStepsKeepingStep(StepId step);
    StepId CurrentStep() const;
    void GoToStep(int step);
    void NextStep();
@@ -192,10 +193,19 @@ private:
    int m_windowRecommendChoice = 0;
 
    // Global cabinet settings edited by the wizard advanced/screen steps. These are
-   // staged in the active settings (so previews update live) and restored on discard.
-   float m_initialScreenWidth = 95.89f;
-   float m_initialScreenHeight = 53.94f;
-   vec3 m_initialPlayerPos = vec3(0.f, -10.f, 70.f);
+   // staged in the active settings (so previews update live) and restored on discard,
+   // including any per-table override that existed before the wizard was opened.
+   struct GlobalFloatSnapshot
+   {
+      bool tableDefined = false;
+      float appValue = 0.f;
+      float tableValue = 0.f;
+   };
+   GlobalFloatSnapshot m_initialScreenWidth;
+   GlobalFloatSnapshot m_initialScreenHeight;
+   GlobalFloatSnapshot m_initialPlayerX;
+   GlobalFloatSnapshot m_initialPlayerY;
+   GlobalFloatSnapshot m_initialPlayerZ;
    bool m_globalDirty = false;
 
    // Detected playfield display, cached when the page opens.

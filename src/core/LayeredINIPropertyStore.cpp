@@ -474,7 +474,7 @@ void LayeredINIPropertyStore::Reset(PropertyRegistry::PropId propId)
    }
 }
 
-bool LayeredINIPropertyStore::IsDefined(PropertyRegistry::PropId propId) const
+bool LayeredINIPropertyStore::IsDefinedInLayer(PropertyRegistry::PropId propId) const
 {
    LayeredINIPropertyStore* const self = const_cast<LayeredINIPropertyStore*>(this);
    self->UpdateLiveStore();

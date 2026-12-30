@@ -27,7 +27,6 @@ public:
    void Load(const Settings &settings);
    void Save();
    bool IsModified() const { return m_store.IsModified(); }
-   bool IsDefined(VPX::Properties::PropertyRegistry::PropId propId) const { return m_store.IsDefined(propId); }
    void SetModified(const bool modified) { m_store.SetModified(modified); } // Allow to set the modified flag, for example to force a save
    void SetSaveEnabled(const bool enabled) { m_store.SetSaveEnabled(enabled); }
 
@@ -42,6 +41,7 @@ public:
    void Set(VPX::Properties::PropertyRegistry::PropId propId, const string &v, bool asTableOverride);
    void Reset(VPX::Properties::PropertyRegistry::PropId propId) { m_store.Reset(propId); }
    bool IsDefined(VPX::Properties::PropertyRegistry::PropId propId) const { return m_store.IsDefined(propId); } // Set explicitly in this layer or a parent one
+   bool IsDefinedInLayer(VPX::Properties::PropertyRegistry::PropId propId) const { return m_store.IsDefinedInLayer(propId); } // Set explicitly in this layer only
 
 private:
    static inline const VPX::Properties::PropertyRegistry::PropId m_propInvalid {};

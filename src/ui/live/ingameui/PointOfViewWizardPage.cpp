@@ -16,6 +16,7 @@
 
 #include "imgui/imgui_internal.h"
 
+#include <algorithm>
 #include <numeric>
 
 namespace VPX::InGameUI
@@ -177,9 +178,17 @@ void PointOfViewWizardPage::Open(bool isBackwardAnimation)
    m_autoFitMode = m_initialAutoFitMode;
    m_autoFitPos = m_initialAutoFitPos;
 
-   m_initialScreenWidth = appSettings.GetPlayer_ScreenWidth();
-   m_initialScreenHeight = appSettings.GetPlayer_ScreenHeight();
-   m_initialPlayerPos = vec3(appSettings.GetPlayer_ScreenPlayerX(), appSettings.GetPlayer_ScreenPlayerY(), appSettings.GetPlayer_ScreenPlayerZ());
+   const auto captureGlobal = [&](const VPX::Properties::PropertyRegistry::PropId propId, GlobalFloatSnapshot& snapshot)
+   {
+      snapshot.tableDefined = settings.IsDefinedInLayer(propId);
+      snapshot.appValue = appSettings.GetFloat(propId);
+      snapshot.tableValue = snapshot.tableDefined ? settings.GetFloat(propId) : 0.f;
+   };
+   captureGlobal(Settings::m_propPlayer_ScreenWidth, m_initialScreenWidth);
+   captureGlobal(Settings::m_propPlayer_ScreenHeight, m_initialScreenHeight);
+   captureGlobal(Settings::m_propPlayer_ScreenPlayerX, m_initialPlayerX);
+   captureGlobal(Settings::m_propPlayer_ScreenPlayerY, m_initialPlayerY);
+   captureGlobal(Settings::m_propPlayer_ScreenPlayerZ, m_initialPlayerZ);
    m_globalDirty = false;
 
    // Detect the playfield display resolution/aspect so the screen setup step can
@@ -277,7 +286,7 @@ bool PointOfViewWizardPage::ShouldRecommendWindow() const
    if (m_viewSetupId != ViewSetupID::Cabinet || GetViewSetup().mMode == ViewLayoutMode::Window)
       return false;
    // If the table already has an explicit view mode override, respect the user's choice.
-   return !GetTableSettings().IsDefined(Settings::m_propTableOverride_ViewCabMode);
+   return !GetTableSettings().IsDefinedInLayer(Settings::m_propTableOverride_ViewCabMode);
 }
 
 void PointOfViewWizardPage::RefreshFitEditable()
@@ -313,7 +322,10 @@ void PointOfViewWizardPage::UpdateWindowAfterGlobalChange()
    if (GetViewSetup().mMode == ViewLayoutMode::Window)
    {
       if (m_viewSetupId == ViewSetupID::Cabinet && m_autoFitMode > 0 && m_fitEditable)
-         m_player->PerformAutoFit(m_autoFitMode, m_autoFitPos);
+      {
+         if (m_player->PerformAutoFit(m_autoFitMode, m_autoFitPos))
+            m_pendingRotation = GetViewSetup().mViewportRotation;
+      }
       else
          SyncWindowViewFromGlobals();
    }
@@ -333,12 +345,21 @@ void PointOfViewWizardPage::RestoreInitialGlobals()
 {
    if (!m_globalDirty)
       return;
-   Settings& active = g_settingsService.GetActiveSettings();
-   active.SetPlayer_ScreenWidth(m_initialScreenWidth, false);
-   active.SetPlayer_ScreenHeight(m_initialScreenHeight, false);
-   active.SetPlayer_ScreenPlayerX(m_initialPlayerPos.x, false);
-   active.SetPlayer_ScreenPlayerY(m_initialPlayerPos.y, false);
-   active.SetPlayer_ScreenPlayerZ(m_initialPlayerPos.z, false);
+   Settings& appSettings = g_settingsService.GetAppSettings();
+   Settings& tableSettings = GetTableSettings();
+   const auto restoreGlobal = [&](const VPX::Properties::PropertyRegistry::PropId propId, const GlobalFloatSnapshot& snapshot)
+   {
+      appSettings.Set(propId, snapshot.appValue, false);
+      if (snapshot.tableDefined)
+         tableSettings.Set(propId, snapshot.tableValue, true);
+      else
+         tableSettings.Reset(propId);
+   };
+   restoreGlobal(Settings::m_propPlayer_ScreenWidth, m_initialScreenWidth);
+   restoreGlobal(Settings::m_propPlayer_ScreenHeight, m_initialScreenHeight);
+   restoreGlobal(Settings::m_propPlayer_ScreenPlayerX, m_initialPlayerX);
+   restoreGlobal(Settings::m_propPlayer_ScreenPlayerY, m_initialPlayerY);
+   restoreGlobal(Settings::m_propPlayer_ScreenPlayerZ, m_initialPlayerZ);
    m_globalDirty = false;
    RefreshFitEditable();
 }
@@ -348,7 +369,6 @@ void PointOfViewWizardPage::SwitchToWindow()
    ViewSetup& vs = GetViewSetup();
    vs.mMode = ViewLayoutMode::Window;
    m_windowRecommendHandled = true;
-   m_pendingRotation = vs.mViewportRotation;
    RefreshFitEditable();
    if (m_viewSetupId == ViewSetupID::Cabinet && m_fitEditable)
    {
@@ -358,6 +378,7 @@ void PointOfViewWizardPage::SwitchToWindow()
    }
    else
       SyncWindowViewFromGlobals();
+   m_pendingRotation = vs.mViewportRotation;
    m_dirty = true;
    OnViewChanged();
    RebuildSteps();
@@ -393,6 +414,17 @@ ViewSetup PointOfViewWizardPage::BuildDefaultViewSetup() const
    vs.mWindowTopZOfs = getFloat(Settings::m_propTableOverride_ViewDTWindowTop, Settings::m_propTableOverride_ViewFSSWindowTop, Settings::m_propTableOverride_ViewCabWindowTop);
    vs.mWindowBottomZOfs = getFloat(Settings::m_propTableOverride_ViewDTWindowBot, Settings::m_propTableOverride_ViewFSSWindowBot, Settings::m_propTableOverride_ViewCabWindowBot);
    return vs;
+}
+
+void PointOfViewWizardPage::RebuildStepsKeepingStep(const StepId step)
+{
+   RebuildSteps();
+   const auto it = std::find(m_steps.begin(), m_steps.end(), step);
+   if (it != m_steps.end())
+      m_step = static_cast<int>(it - m_steps.begin());
+   else
+      m_step = clamp(m_step, 0, std::max(0, static_cast<int>(m_steps.size()) - 1));
+   RequestRebuild();
 }
 
 void PointOfViewWizardPage::RebuildSteps()
@@ -678,6 +710,7 @@ void PointOfViewWizardPage::SetChoiceValue(StepId step, int value)
          break;
       }
       vs.mMode = target;
+      m_autoFitMode = 0; // Legacy/Camera views must not be overwritten by cabinet auto-fit at startup
       m_pendingRotation = vs.mViewportRotation;
       m_animInitialized = false;
       m_dirty = true;
@@ -707,7 +740,10 @@ void PointOfViewWizardPage::SetChoiceValue(StepId step, int value)
       const int previous = m_autoFitMode;
       m_autoFitMode = choice;
       if (choice > 0 && m_player->PerformAutoFit(choice, m_autoFitPos))
+      {
+         m_pendingRotation = GetViewSetup().mViewportRotation;
          OnViewChanged();
+      }
       if (previous != choice || choice > 0)
          m_dirty = true;
       m_animInitialized = false;
@@ -925,7 +961,10 @@ void PointOfViewWizardPage::SetFloatValue(StepId step, float value)
    case StepId::FitPos:
       m_autoFitPos = clamp(value / 100.f, 0.f, 0.2f);
       if (m_autoFitMode > 0 && m_player->PerformAutoFit(m_autoFitMode, m_autoFitPos))
+      {
+         m_pendingRotation = vs.mViewportRotation;
          OnViewChanged();
+      }
       m_dirty = true;
       return;
 
@@ -976,10 +1015,13 @@ void PointOfViewWizardPage::SetFloatValue(StepId step, float value)
    }
    default: return;
    }
+   const bool wasAutoFit = m_autoFitMode != 0;
    if (IsFineTuneStep(step))
       m_autoFitMode = 0; // fine-tuning turns the startup auto-fit into manual so it is not overwritten on next start
    m_dirty = true;
    OnViewChanged();
+   if (wasAutoFit && m_autoFitMode == 0)
+      RebuildStepsKeepingStep(step);
 }
 
 float PointOfViewWizardPage::GetFloatMin(StepId step) const
@@ -1292,7 +1334,10 @@ void PointOfViewWizardPage::SelectPrevItem()
       m_resetChoice = static_cast<ResetChoice>((static_cast<int>(m_resetChoice) + count - 1) % count);
       return;
    }
-   BackStep();
+   // Navigation at the first step must not exit/discard the wizard: only the
+   // explicit Cancel gestures (hold Select / Discard) may close it.
+   if (m_step > 0)
+      GoToStep(m_step - 1);
 }
 
 void PointOfViewWizardPage::SelectNextItem()
@@ -1367,6 +1412,8 @@ void PointOfViewWizardPage::RestorePreviousView()
    m_autoFitMode = m_initialAutoFitMode;
    m_autoFitPos = m_initialAutoFitPos;
    m_pendingRotation = m_initialViewSetup.mViewportRotation;
+   m_windowRecommendHandled = false;
+   m_windowRecommendChoice = 0;
    m_dirty = false;
    m_resetMenu = false;
    m_adjusting = false;
@@ -1381,11 +1428,27 @@ void PointOfViewWizardPage::RestorePreviousView()
 void PointOfViewWizardPage::RestoreDefaultView()
 {
    GetViewSetup() = m_defaultViewSetup;
-   m_autoFitMode = m_defaultAutoFitMode;
-   m_autoFitPos = m_defaultAutoFitPos;
-   m_pendingRotation = m_defaultViewSetup.mViewportRotation;
-   if (GetViewSetup().mMode == ViewLayoutMode::Window)
-      SyncWindowViewFromGlobals();
+   ViewSetup& vs = GetViewSetup();
+   m_windowRecommendHandled = false;
+   m_windowRecommendChoice = 0;
+   if (vs.mMode == ViewLayoutMode::Window)
+   {
+      m_autoFitMode = m_defaultAutoFitMode;
+      m_autoFitPos = m_defaultAutoFitPos;
+      if (m_autoFitMode > 0 && m_fitEditable && m_player->PerformAutoFit(m_autoFitMode, m_autoFitPos))
+         m_pendingRotation = vs.mViewportRotation;
+      else
+      {
+         m_pendingRotation = vs.mViewportRotation;
+         SyncWindowViewFromGlobals();
+      }
+   }
+   else
+   {
+      m_autoFitMode = 0;
+      m_autoFitPos = m_defaultAutoFitPos;
+      m_pendingRotation = vs.mViewportRotation;
+   }
    m_dirty = true;
    m_resetMenu = false;
    m_adjusting = false;
@@ -1422,20 +1485,31 @@ void PointOfViewWizardPage::Save()
 void PointOfViewWizardPage::SaveAndClose()
 {
    CommitGlobalChanges();
+   Settings& tableSettings = GetTableSettings();
+   const bool viewDirty = m_dirty;
    if (m_dirty)
    {
-      Settings& tableSettings = GetTableSettings();
       ViewSetup& vs = GetViewSetup();
       vs.mViewportRotation = ViewSetup::NormalizeViewportRotation(m_pendingRotation);
-      if (m_viewSetupId == ViewSetupID::Cabinet && vs.mMode == ViewLayoutMode::Window)
+      if (m_viewSetupId == ViewSetupID::Cabinet)
       {
-         tableSettings.Set(Settings::m_propPlayer_CabinetAutofitMode, m_autoFitMode, true);
-         tableSettings.Set(Settings::m_propPlayer_CabinetAutofitPos, m_autoFitPos, true);
+         // A non-Window view must disable cabinet autofit for this table, otherwise
+         // startup auto-fit (which forces Window mode) would override the chosen mode.
+         tableSettings.Set(Settings::m_propPlayer_CabinetAutofitMode, vs.mMode == ViewLayoutMode::Window ? m_autoFitMode : 0, true);
+         if (vs.mMode == ViewLayoutMode::Window)
+            tableSettings.Set(Settings::m_propPlayer_CabinetAutofitPos, m_autoFitPos, true);
       }
       vs.SaveToSettings(tableSettings, m_viewSetupId, true);
-      tableSettings.Save();
       m_dirty = false;
+   }
+   // Persist the table file when view settings changed, or when editing a global
+   // setting cleared/restored an existing table-level override.
+   if (tableSettings.IsModified())
+      tableSettings.Save();
+   if (viewDirty)
+   {
       m_savedNotifId = m_player->m_liveUI->PushNotification("Saved the point of view for this table"s, 5000, m_savedNotifId);
+      OnViewChanged(); // Apply a staged viewport rotation to the live renderer
    }
    CloseAfterFinish();
 }
@@ -1590,9 +1664,12 @@ void PointOfViewWizardPage::AdjustItem(float direction, bool isInitialPress)
       int quarter = static_cast<int>(roundf(fmodf(m_pendingRotation, 360.f) / 90.f));
       quarter = ((quarter + (direction > 0.f ? 1 : -1)) % 4 + 4) % 4;
       m_pendingRotation = static_cast<float>(quarter * 90);
+      const bool wasAutoFit = m_autoFitMode != 0;
       if (IsFineTuneStep(step))
          m_autoFitMode = 0;
       m_dirty = true;
+      if (wasAutoFit && m_autoFitMode == 0)
+         RebuildStepsKeepingStep(step);
       return;
    }
    if (!IsFloatStep(step))

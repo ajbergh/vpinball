@@ -56,12 +56,18 @@ bool PointOfViewSettingsPage::IsPovEditAction() const
    return m_player->m_playMode == Player::PlayMode::EditPOV && m_player->m_ptable->m_liveBaseTable == nullptr;
 }
 
+void PointOfViewSettingsPage::CloseAfterPovEditAction()
+{
+   if (!IsPovEditAction())
+      return;
+   // Sessions launched from the frontend must return to it instead of closing the app.
+   m_player->SetCloseState(m_player->HasFrontendSession() ? Player::CS_STOP_PLAY : Player::CS_CLOSE_APP);
+}
+
 void PointOfViewSettingsPage::Save()
 {
    InGameUIPage::Save();
-
-   if (IsPovEditAction())
-      m_player->SetCloseState(Player::CS_CLOSE_APP);
+   CloseAfterPovEditAction();
 }
 
 void PointOfViewSettingsPage::ResetToStoredValues()
@@ -70,9 +76,7 @@ void PointOfViewSettingsPage::ResetToStoredValues()
 
    UpdateDefaults();
    RequestRebuild();
-
-   if (IsPovEditAction())
-      m_player->SetCloseState(Player::CS_CLOSE_APP);
+   CloseAfterPovEditAction();
 }
 
 void PointOfViewSettingsPage::ResetToDefaults()

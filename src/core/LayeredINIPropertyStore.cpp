@@ -474,6 +474,19 @@ void LayeredINIPropertyStore::Reset(PropertyRegistry::PropId propId)
    }
 }
 
+bool LayeredINIPropertyStore::IsDefinedInLayer(PropertyRegistry::PropId propId) const
+{
+   LayeredINIPropertyStore* const self = const_cast<LayeredINIPropertyStore*>(this);
+   self->UpdateLiveStore();
+   switch (propId.type)
+   {
+   case PropertyRegistry::StoreType::Int: return propId.index < m_intValues.size() && m_intValues[propId.index].defined;
+   case PropertyRegistry::StoreType::Float: return propId.index < m_floatValues.size() && m_floatValues[propId.index].defined;
+   case PropertyRegistry::StoreType::String: return propId.index < m_stringValues.size() && m_stringValues[propId.index].defined;
+   default: assert(false); return false;
+   }
+}
+
 LayeredINIPropertyStore::IntValue& LayeredINIPropertyStore::GetIntValue(PropertyRegistry::PropId propId)
 {
    if (propId.index >= m_intValues.size())

@@ -49,3 +49,16 @@ In 'Manual' mode, the view can be adjusted per table ([F12] > 'Point Of View') w
 The existing implementation does not perform (yet) perspective distortion compensation. Sadly, this may lead to some distortion at the back of the screen.
 
 <sub><sup>[Information applicable to version 10.9.0 Beta]</sup></sub>
+
+## Cabinet Quick View Setup
+
+For cabinet play, the **Point of View** entry in the in-game menu ([F12]) and the **Adjust Point of View** action in the frontend open a guided setup instead of the raw parameter list. It uses only the cabinet controls:
+
+- **Left / right flipper**: adjust the current value or choose an option.
+- **Start / Select**: next step, confirm, or run the selected finish action.
+- **Hold Start / Select**: go back one step, or cancel from the first step.
+- **Left / Right Ctrl** (the default Left/Right Magna actions): go to the previous / next step.
+
+The flow starts with the cabinet basics and then uses the standard Point of View terms: **Display units** (Metric centimeters / Imperial inches, saved globally and only changing how values are shown), **Screen Size** (physical diagonal; the display resolution/aspect is detected and used to derive width and height, with a warning when the aspect differs), **Auto-fit** (Manual / Fit Table / Fit Screen), **Flipper Position** (with automatic fitting), **Horizontal Offset**, **Vertical Offset**, **Table X Scale**, **Table Y Scale**, **Table Z Scale** and **Viewport Rotation**. Tables still using the Legacy or Camera view mode are offered a reversible switch to **Window** with Fit Table applied; existing explicit view mode overrides are respected. In Window mode the Y and Z scales stay linked.
+
+The finish step can save a per-table override in the table's `.ini` file, reset the view to the previous state or to the table defaults without leaving the wizard, show **Advanced controls** for the extra table-level parameters (View mode, Lock XYZ Scale, Camera X/Y/Z, Window Top/Bottom Z, Player X/Y/Z, plus the screen setup shared with Cabinet Settings), open the full **Point Of View** page, or discard and exit. Rotation is applied on save so the setup controls stay upright.

@@ -517,6 +517,7 @@ void StartupWizardModel::Finish(Settings& appSettings)
    appSettings.SetPlayer_StartupWizardVersion(kStartupWizardVersion, false);
    appSettings.SetFrontend_SetupDone(true, false);
    appSettings.SetPlayer_BGSet(m_draft.GetPlayer_BGSet(), false);
+   appSettings.SetPlayer_Units(m_draft.GetPlayer_Units(), false);
    appSettings.SetPlayerVR_AskToTurnOn(m_draft.GetPlayerVR_AskToTurnOn(), false);
    CopyOutputSettings(appSettings, m_draft);
    appSettings.SetPlayer_ScreenWidth(m_draft.GetPlayer_ScreenWidth(), false);

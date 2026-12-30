@@ -44,6 +44,8 @@ public:
    void SetSaveEnabled(bool enabled) { m_saveEnabled = enabled; }
    void GenerateTemplate(const std::filesystem::path& path) const;
 
+   bool IsDefinedInLayer(PropertyRegistry::PropId propId) const; // Set in this store only (ignores parents)
+
    void Reset(PropertyRegistry::PropId propId) override;
    bool IsDefined(PropertyRegistry::PropId propId) const; // Set in this store or one of its parents (else the property's default is used)
 

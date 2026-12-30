@@ -6,6 +6,7 @@
 #include "InGameUI.h"
 #include "InGameUIPage.h"
 #include "InGameUIWidgets.h"
+#include "PointOfViewWizardPage.h"
 #include "StartupWizardPage.h"
 
 #include "core/player.h"
@@ -242,6 +243,8 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
    const string rootPath = history.empty() ? ""s : history.front();
    InGameUIPage* const contentPage = pages.back();
    StartupWizardPage* const wizardPage = dynamic_cast<StartupWizardPage*>(contentPage);
+   // The cabinet POV wizard draws its own physical-control hint bar (flippers + Start)
+   const bool povWizardPage = dynamic_cast<PointOfViewWizardPage*>(contentPage) != nullptr;
 
    // Flipper nav state: the focus level restarts on the page items when the
    // location changes or when navigation was disengaged (mouse took over)
@@ -328,7 +331,7 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
    // second line: Back (left) and About/Quit (right), in the secondary style
    const bool twoLineTabs = showNav && DesktopTopBarFolds(m_player, tabs, uiSize.x, portraitFrame);
    const float topBarH = showNav ? DesktopTopBarHeight(m_player, twoLineTabs) : 0.f;
-   const float hintH = showNav ? DesktopHintBarHeight(m_player) : 0.f;
+   const float hintH = showNav && !povWizardPage ? DesktopHintBarHeight(m_player) : 0.f;
    const float columnH = uiSize.y - topBarH - hintH;
    // The rail folds to its icon column (slot width + paddings) when the frame is
    // too narrow to afford the full labels, deploying over the item pane on hover
@@ -399,7 +402,7 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
    ImGui::SetNextWindowBgAlpha(0.f);
    // Solid in VR, for readability and as translucent backgrounds would blend with the mixed reality key color
    const bool opaqueBg = m_player->IsVR();
-   const ImU32 panelBg = opaqueBg ? IM_COL32(18, 18, 26, 255) : IM_COL32(18, 18, 26, 90);
+   const ImU32 panelBg = opaqueBg ? IM_COL32(18, 18, 26, 255) : povWizardPage ? IM_COL32(18, 18, 26, 0) : IM_COL32(18, 18, 26, 90);
    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
    ImGui::Begin("##InGameUIDesktop", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
    ImGui::PopStyleVar(); // The window captured a zero padding at Begin; columns keep the standard padding
@@ -408,7 +411,9 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
    if (cabinetInset)
       mainDrawList->AddRect(winPos, winPos + uiSize, ImGui::GetColorU32(IM_COL32(255, 255, 255, 50)), 0.f, 0, 1.f * dpi);
    {
-      const ImU32 dimCol = ImGui::GetColorU32(ImGuiCol_WindowBg, opaqueBg ? 1.f : 0.55f);
+      // The cabinet point of view wizard keeps the table clearly visible behind its
+      // translucent panel, so it uses a much lighter dimming than the other pages.
+      const ImU32 dimCol = ImGui::GetColorU32(ImGuiCol_WindowBg, opaqueBg ? 1.f : povWizardPage ? 0.16f : 0.55f);
       // Width-capped wide frame: dim the frame outside the centered chrome
       // column (drawn on the background list, the window only spans the column)
       if (uiPos.x > 0.f)
@@ -611,7 +616,7 @@ void InGameUIDesktopRenderer::RenderPages(const vector<InGameUIPage*>& pages, fl
    }
 
    // Bottom input helper bar: the verbs follow the focused navigation level
-   if (showNav)
+   if (showNav && !povWizardPage)
    {
       // Chips show the actual input binding (what to press), not the action name
       const auto findAction = [this](unsigned int id) -> const InputAction*
@@ -733,6 +738,10 @@ bool InGameUIDesktopRenderer::IsNavSource(const InGameUIPage& page) const
 
 bool InGameUIDesktopRenderer::IsItemNavFocusable(const InGameUIPage& page, int index) const
 {
+   // The cabinet point of view wizard renders its own content and selection; keep the
+   // navigation level on the page so flipper events are routed to the page model.
+   if (dynamic_cast<const PointOfViewWizardPage*>(&page) != nullptr)
+      return index == 0;
    const auto& items = page.GetItems();
    if (index < 0 || index >= (int)items.size())
       return false;
@@ -1141,6 +1150,14 @@ void InGameUIDesktopRenderer::UpdateDragScroll()
 
 void InGameUIDesktopRenderer::RenderContentPage(InGameUIPage& page, const vector<InGameUIPane>& panes, bool isNavSource, const string& pagePath)
 {
+   // Cabinet-first point of view wizard: the page owns the whole content area and
+   // draws a specifically designed, large-target layout with physical input hints.
+   if (auto* const povWizard = dynamic_cast<PointOfViewWizardPage*>(&page))
+   {
+      povWizard->RenderCabinetUI();
+      return;
+   }
+
    const ImGuiStyle& style = ImGui::GetStyle();
    const float dpi = m_player->m_liveUI->GetDPI();
    ImDrawList* const dl = ImGui::GetWindowDrawList();

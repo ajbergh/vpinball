@@ -29,6 +29,7 @@ private:
    void UpdateDefaults();
    void BuildPage() override;
    bool IsPovEditAction() const;
+   void CloseAfterPovEditAction();
 
    ViewSetup& GetCurrentViewSetup() const;
 

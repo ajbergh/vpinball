@@ -530,6 +530,7 @@ set(VPX_SOURCES
    src/ui/live/ingameui/LoadingPage.cpp
    src/ui/live/ingameui/LoggingSettingsPage.h
    src/ui/live/ingameui/LoggingSettingsPage.cpp
+   src/ui/live/ingameui/MeasurementUnits.h
    src/ui/live/ingameui/MiscSettingsPage.h
    src/ui/live/ingameui/MiscSettingsPage.cpp
    src/ui/live/ingameui/NudgeSensorSettingsPage.h
@@ -544,6 +545,8 @@ set(VPX_SOURCES
    src/ui/live/ingameui/PluginSettingsPage.cpp
    src/ui/live/ingameui/PointOfViewSettingsPage.h
    src/ui/live/ingameui/PointOfViewSettingsPage.cpp
+   src/ui/live/ingameui/PointOfViewWizardPage.h
+   src/ui/live/ingameui/PointOfViewWizardPage.cpp
    src/ui/live/ingameui/SensorSetupPage.h
    src/ui/live/ingameui/SensorSetupPage.cpp
    src/ui/live/ingameui/StartupWizardModel.h

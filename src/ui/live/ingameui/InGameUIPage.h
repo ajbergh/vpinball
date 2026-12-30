@@ -57,6 +57,11 @@ public:
    virtual bool IsModified() const;
    virtual bool IsFlipperNavNeeded() const { return false; }
 
+   // Page-scoped Select/Start action override for flipper navigation. Returning true consumes
+   // the press instead of the default Save action, letting a page use Select as its own
+   // confirm/next control. Pages can poll the action state for press/release/long-press handling.
+   virtual bool OnUISelectAction() { return false; }
+
    InGameUIItem* GetItem(const string& label) const;
 
    virtual bool IsPlayerPauseAllowed() const { return true; }

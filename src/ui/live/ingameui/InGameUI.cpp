@@ -27,6 +27,7 @@
 #include "PluginSettingsPage.h"
 #include "PlungerSettingsPage.h"
 #include "PointOfViewSettingsPage.h"
+#include "PointOfViewWizardPage.h"
 #include "StartupWizardPage.h"
 #include "StereoSettingsPage.h"
 #include "TableMiscPage.h"
@@ -64,6 +65,7 @@ InGameUI::InGameUI(LiveUI &liveUI)
    AddPage("settings/nudge"s, []() { return std::make_unique<NudgeSettingsPage>(); });
    AddPage("settings/plunger"s, []() { return std::make_unique<PlungerSettingsPage>(); });
    AddPage("settings/pov"s, []() { return std::make_unique<PointOfViewSettingsPage>(); });
+   AddPage("settings/pov_wizard"s, []() { return std::make_unique<PointOfViewWizardPage>(); });
    AddPage("settings/stereo"s, []() { return std::make_unique<StereoSettingsPage>(); });
    AddPage("settings/startup_wizard"s, []() { return std::make_unique<StartupWizardPage>(); });
    AddPage("settings/vr"s, []() { return std::make_unique<VRSettingsPage>(); });
@@ -161,7 +163,7 @@ void InGameUI::Open(const string& page)
 {
    assert(!IsOpened());
    Navigate(page);
-   m_useFlipperNav = m_player->m_vrDevice || m_player->m_ptable->GetViewMode() == ViewSetupID::Cabinet;
+   m_useFlipperNav = m_player->m_vrDevice || m_player->m_ptable->GetViewMode() == ViewSetupID::Cabinet || (GetActivePage() != nullptr && GetActivePage()->IsFlipperNavNeeded());
    m_renderer->OnUIOpened();
 }
 
@@ -328,7 +330,11 @@ void InGameUI::OnUISaveChanges()
    if (ImGui::IsAnyItemActive())
       return;
 
-   GetActivePage()->Save();
+   InGameUIPage *const page = GetActivePage();
+   if (page != nullptr && page->OnUISelectAction())
+      return;
+   if (page != nullptr)
+      page->Save();
 }
 
 void InGameUI::OnUINavigateBack()

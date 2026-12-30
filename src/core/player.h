@@ -120,6 +120,7 @@ public:
    bool IsPlaying() const { return (m_playMode == PlayMode::CaptureAttract) || (m_wantsToPlay && !IsEditorMode()); }
    void ShowTouchControlsHint(); // First launches with a touch screen: present the touch controls
    bool ShouldHideDesktopCursor() const; // In VR, only hide the shared OS cursor when the desktop display presents a game surface (cabinet / cabinet+ancillary scene render)
+   bool HasFrontendSession() const { return m_frontendReturnTable != nullptr; } // True when this session was launched from the mini frontend and returns to it on CS_STOP_PLAY
 
    // Runtime state of the current table session: the session scoped members of the player are reference forwarders
    // to it, keeping the relocation transparent to their callers (they must be declared after the session object)
